@@ -1,36 +1,15 @@
-services:
-  # Development container with GPU support
-  dev:
-    build:
-      context: ../../
-      dockerfile: infra/docker/Dockerfile.dev
-    container_name: backtrack-dev
-    volumes:
-      - ../../:/workspace
-      - ~/.cache/huggingface:/root/.cache/huggingface
-      - ~/.cache/torch:/root/.cache/torch
-    environment:
-      - CUDA_VISIBLE_DEVICES=0
-      - HF_HOME=/root/.cache/huggingface
-      - TORCH_HOME=/root/.cache/torch
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [ gpu ]
-    stdin_open: true
-    tty: true
-    network_mode: host
+# Production Docker Compose
+# Includes all Backtrack services + infrastructure
 
-  # PostgreSQL with pgvector
+services:
+  # ============= Infrastructure =============
+
   postgres:
     image: pgvector/pgvector:pg16
     container_name: backtrack-postgres
     environment:
       POSTGRES_USER: backtrack
-      POSTGRES_PASSWORD: backtrack_dev
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-backtrack_dev}
       POSTGRES_DB: backtrack
     ports:
       - "5433:5432"
@@ -42,8 +21,9 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - backtrack
 
-  # Redis for session/working memory
   redis:
     image: redis:7-alpine
     container_name: backtrack-redis
@@ -57,13 +37,14 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - backtrack
 
-  # Neo4j for scene graphs
   neo4j:
     image: neo4j:5
     container_name: backtrack-neo4j
     environment:
-      NEO4J_AUTH: neo4j/backtrack_dev # Sets username/password
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-backtrack_dev}
       NEO4J_PLUGINS: '["apoc"]'
     ports:
       - "7474:7474"
@@ -71,18 +52,19 @@ services:
     volumes:
       - neo4j_data:/data
     healthcheck:
-      test: [ "CMD", "cypher-shell", "-u", "neo4j", "-p", "backtrack_dev", "RETURN 1" ]
+      test: [ "CMD", "cypher-shell", "-u", "neo4j", "-p", "${NEO4J_PASSWORD:-backtrack_dev}", "RETURN 1" ]
       interval: 10s
       timeout: 10s
       retries: 5
+    networks:
+      - backtrack
 
-  # MinIO for blob storage (S3-compatible)
   minio:
     image: minio/minio:latest
     container_name: backtrack-minio
     environment:
-      MINIO_ROOT_USER: backtrack
-      MINIO_ROOT_PASSWORD: backtrack_dev
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-backtrack}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-backtrack_dev}
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -94,9 +76,141 @@ services:
       interval: 10s
       timeout: 10s
       retries: 5
+    networks:
+      - backtrack
+
+  # ============= Application Services =============
+
+  embedding-service:
+    build:
+      context: ../../
+      dockerfile: apps/embedding-service/Dockerfile
+    container_name: backtrack-embedding
+    environment:
+      EMBEDDING_REDIS_URL: redis://redis:6379/0
+      EMBEDDING_USE_GPU: "false" # Set to true with GPU
+    ports:
+      - "8001:8001"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  scene-graph-service:
+    build:
+      context: ../../
+      dockerfile: apps/scene-graph-service/Dockerfile
+    container_name: backtrack-scene-graph
+    environment:
+      SCENE_GRAPH_NEO4J_URI: bolt://neo4j:7687
+      SCENE_GRAPH_NEO4J_USER: neo4j
+      SCENE_GRAPH_NEO4J_PASSWORD: ${NEO4J_PASSWORD:-backtrack_dev}
+      SCENE_GRAPH_USE_GPU: "false"
+    ports:
+      - "8002:8002"
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8002/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  visual-ingestion:
+    build:
+      context: ../../
+      dockerfile: apps/visual-ingestion/Dockerfile
+    container_name: backtrack-ingestion
+    environment:
+      INGESTION_DATABASE_URL: postgresql+asyncpg://backtrack:${DB_PASSWORD:-backtrack_dev}@postgres:5432/backtrack
+      INGESTION_MINIO_ENDPOINT: minio:9000
+      INGESTION_MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-backtrack}
+      INGESTION_MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-backtrack_dev}
+      INGESTION_MINIO_SECURE: "false"
+      INGESTION_EMBEDDING_SERVICE_URL: http://embedding-service:8001
+      INGESTION_SCENE_GRAPH_SERVICE_URL: http://scene-graph-service:8002
+    ports:
+      - "8003:8003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      embedding-service:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8003/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  query-service:
+    build:
+      context: ../../
+      dockerfile: apps/query-service/Dockerfile
+    container_name: backtrack-query
+    environment:
+      QUERY_DATABASE_URL: postgresql+asyncpg://backtrack:${DB_PASSWORD:-backtrack_dev}@postgres:5432/backtrack
+      QUERY_EMBEDDING_SERVICE_URL: http://embedding-service:8001
+      QUERY_SCENE_GRAPH_SERVICE_URL: http://scene-graph-service:8002
+    ports:
+      - "8004:8004"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      embedding-service:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8004/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  api-gateway:
+    build:
+      context: ../../
+      dockerfile: apps/api-gateway/Dockerfile
+    container_name: backtrack-gateway
+    environment:
+      BACKTRACK_EMBEDDING_SERVICE_URL: http://embedding-service:8001
+      BACKTRACK_SCENE_GRAPH_SERVICE_URL: http://scene-graph-service:8002
+      BACKTRACK_INGESTION_SERVICE_URL: http://visual-ingestion:8003
+      BACKTRACK_QUERY_SERVICE_URL: http://query-service:8004
+    ports:
+      - "8000:8000"
+    depends_on:
+      - embedding-service
+      - scene-graph-service
+      - visual-ingestion
+      - query-service
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
 
 volumes:
   postgres_data:
   redis_data:
   neo4j_data:
   minio_data:
+
+
+networks:
+  backtrack:
+    driver: bridge
