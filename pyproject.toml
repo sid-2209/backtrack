@@ -6,8 +6,8 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
 
-[tool.uv]
-dev-dependencies = [
+[dependency-groups]
+dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
@@ -18,19 +18,49 @@ dev-dependencies = [
     "pre-commit>=3.6.0",
 ]
 
+[tool.uv.sources]
+# Libraries
+backtrack-vlm-embeddings = { workspace = true }
+backtrack-scene-graph = { workspace = true }
+backtrack-spatial-reasoning = { workspace = true }
+backtrack-storage = { workspace = true }
+backtrack-common = { workspace = true }
+backtrack-cross-modal = { workspace = true }
+# SDK
+backtrack = { workspace = true }
+crewai-backtrack = { workspace = true }
+langchain-backtrack = { workspace = true }
+llama-index-backtrack = { workspace = true }
+# Services (for inter-service dependencies if any)
+backtrack-api-gateway = { workspace = true }
+backtrack-embedding-service = { workspace = true }
+backtrack-scene-graph-service = { workspace = true }
+backtrack-query-service = { workspace = true }
+backtrack-video-service = { workspace = true }
+backtrack-visual-ingestion = { workspace = true }
+backtrack-attention-service = { workspace = true }
+backtrack-lifecycle-manager = { workspace = true }
+
 [tool.uv.workspace]
 members = [
-    "apps/visual-ingestion",
-    "apps/scene-graph-service",
+    "apps/api-gateway",
     "apps/attention-service",
-    "apps/video-service",
+    "apps/embedding-service",
     "apps/lifecycle-manager",
+    "apps/query-service",
+    "apps/scene-graph-service",
+    "apps/video-service",
+    "apps/visual-ingestion",
     "libs/vlm-embeddings",
     "libs/scene-graph",
     "libs/spatial-reasoning",
     "libs/cross-modal",
     "libs/common",
+    "libs/storage",
     "sdks/python",
+    "sdks/python/integrations/crewai",
+    "sdks/python/integrations/langchain",
+    "sdks/python/integrations/llamaindex",
 ]
 
 [tool.ruff]

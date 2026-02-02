@@ -1,0 +1,93 @@
+{{- if .Values.videoService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "backtrack.fullname" . }}-video-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: video-service
+spec:
+  replicas: {{ .Values.videoService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: video-service
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: video-service
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      containers:
+        - name: video-service
+          image: "{{ .Values.videoService.image.repository }}:{{ .Values.videoService.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.videoService.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: SERVICE_NAME
+              value: "video-service"
+            - name: LOG_LEVEL
+              value: {{ .Values.global.logLevel | quote }}
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-config
+                  key: s3-bucket
+            - name: S3_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-config
+                  key: s3-endpoint
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: aws-secret-access-key
+            - name: EMBEDDING_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-embedding-service:8000"
+            - name: FRAME_EXTRACTION_FPS
+              value: {{ .Values.videoService.config.frameExtractionFps | quote }}
+            - name: KEYFRAME_DETECTION
+              value: {{ .Values.videoService.config.keyframeDetection | quote }}
+          resources:
+            {{- toYaml .Values.videoService.resources | nindent 12 }}
+          volumeMounts:
+            - name: temp-storage
+              mountPath: /tmp/video
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: temp-storage
+          emptyDir:
+            sizeLimit: {{ .Values.videoService.tempStorage | default "10Gi" }}
+      {{- with .Values.videoService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

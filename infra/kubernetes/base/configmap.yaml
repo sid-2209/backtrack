@@ -1,0 +1,43 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backtrack-config
+  namespace: backtrack
+  labels:
+    app.kubernetes.io/name: backtrack
+data:
+  # Database
+  DATABASE_HOST: "postgres.backtrack.svc.cluster.local"
+  DATABASE_PORT: "5432"
+  DATABASE_NAME: "backtrack"
+  
+  # Redis
+  REDIS_HOST: "redis.backtrack.svc.cluster.local"
+  REDIS_PORT: "6379"
+  
+  # Neo4j
+  NEO4J_URI: "bolt://neo4j.backtrack.svc.cluster.local:7687"
+  
+  # MinIO
+  MINIO_ENDPOINT: "minio.backtrack.svc.cluster.local:9000"
+  MINIO_BUCKET: "backtrack-memories"
+  MINIO_ARCHIVE_BUCKET: "backtrack-archive"
+  MINIO_SECURE: "false"
+  
+  # Service URLs (internal)
+  EMBEDDING_SERVICE_URL: "http://embedding-service.backtrack.svc.cluster.local:8001"
+  SCENE_GRAPH_SERVICE_URL: "http://scene-graph-service.backtrack.svc.cluster.local:8002"
+  INGESTION_SERVICE_URL: "http://visual-ingestion.backtrack.svc.cluster.local:8003"
+  QUERY_SERVICE_URL: "http://query-service.backtrack.svc.cluster.local:8004"
+  ATTENTION_SERVICE_URL: "http://attention-service.backtrack.svc.cluster.local:8005"
+  LIFECYCLE_SERVICE_URL: "http://lifecycle-manager.backtrack.svc.cluster.local:8006"
+  VIDEO_SERVICE_URL: "http://video-service.backtrack.svc.cluster.local:8007"
+  
+  # Observability
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4317"
+  LOG_LEVEL: "info"
+  
+  # Model settings
+  EMBEDDING_MODEL: "google/siglip-so400m-patch14-384"
+  EMBEDDING_DIM: "1152"
+  USE_GPU: "true"

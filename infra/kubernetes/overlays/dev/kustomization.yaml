@@ -1,0 +1,112 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: backtrack-dev
+
+resources:
+  - ../../base
+
+namePrefix: dev-
+
+commonLabels:
+  environment: dev
+
+# Replicas for dev (minimal)
+replicas:
+  - name: api-gateway
+    count: 1
+  - name: embedding-service
+    count: 1
+  - name: visual-ingestion
+    count: 1
+  - name: query-service
+    count: 1
+  - name: scene-graph-service
+    count: 1
+  - name: attention-service
+    count: 1
+  - name: video-service
+    count: 1
+  - name: lifecycle-manager
+    count: 1
+
+# Dev-specific patches
+patches:
+  # Reduce resource requests for dev
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "256Mi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: "100m"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: "512Mi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "500m"
+
+  # PostgreSQL dev configuration
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "256Mi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "5Gi"
+
+  # Redis dev configuration
+  - target:
+      kind: StatefulSet
+      name: redis
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "128Mi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "1Gi"
+
+configMapGenerator:
+  - name: backtrack-config
+    behavior: merge
+    literals:
+      - LOG_LEVEL=debug
+      - ENVIRONMENT=dev
+      - ENABLE_DEBUG_ENDPOINTS=true
+      - METRICS_ENABLED=true
+      - TRACING_ENABLED=false
+
+secretGenerator:
+  - name: backtrack-secrets
+    behavior: merge
+    literals:
+      - DB_PASSWORD=backtrack_dev
+      - REDIS_PASSWORD=
+      - NEO4J_PASSWORD=backtrack_dev
+      - MINIO_ACCESS_KEY=backtrack
+      - MINIO_SECRET_KEY=backtrack_dev
+
+images:
+  - name: backtrack/api-gateway
+    newTag: dev
+  - name: backtrack/embedding-service
+    newTag: dev
+  - name: backtrack/visual-ingestion
+    newTag: dev
+  - name: backtrack/query-service
+    newTag: dev
+  - name: backtrack/scene-graph-service
+    newTag: dev
+  - name: backtrack/attention-service
+    newTag: dev
+  - name: backtrack/video-service
+    newTag: dev
+  - name: backtrack/lifecycle-manager
+    newTag: dev

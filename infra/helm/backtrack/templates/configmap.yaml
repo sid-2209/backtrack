@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "backtrack.fullname" . }}-config
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+data:
+  LOG_LEVEL: {{ .Values.logging.level | quote }}
+  LOG_FORMAT: {{ .Values.logging.format | quote }}
+  ENVIRONMENT: {{ .Release.Namespace | quote }}
+  
+  # Metrics
+  METRICS_ENABLED: {{ .Values.metrics.enabled | quote }}
+  
+  # Tracing
+  TRACING_ENABLED: {{ .Values.tracing.enabled | quote }}
+  {{- if .Values.tracing.enabled }}
+  TRACING_PROVIDER: {{ .Values.tracing.provider | quote }}
+  TRACING_ENDPOINT: {{ .Values.tracing.endpoint | quote }}
+  TRACING_SAMPLE_RATE: {{ .Values.tracing.sampleRate | quote }}
+  {{- end }}
+  
+  # Rate Limiting
+  RATE_LIMITING_ENABLED: {{ .Values.config.rateLimiting.enabled | quote }}
+  DEFAULT_RATE_LIMIT: {{ .Values.config.rateLimiting.defaultLimit | quote }}
+  RATE_LIMIT_WINDOW_SECONDS: {{ .Values.config.rateLimiting.windowSeconds | quote }}
+  
+  # Multi-tenancy
+  MULTI_TENANCY_ENABLED: {{ .Values.config.multiTenancy.enabled | quote }}
+  TENANT_ISOLATION_LEVEL: {{ .Values.config.multiTenancy.isolationLevel | quote }}
+  
+  # Memory settings
+  DEFAULT_RETENTION_DAYS: {{ .Values.config.memory.defaultRetentionDays | quote }}
+  MAX_MEMORIES_PER_USER: {{ .Values.config.memory.maxMemoriesPerUser | quote }}
+  ENABLE_COMPRESSION: {{ .Values.config.memory.enableCompression | quote }}
+  
+  # Database
+  DATABASE_HOST: {{ include "backtrack.postgresql.host" . | quote }}
+  DATABASE_PORT: {{ include "backtrack.postgresql.port" . | quote }}
+  DATABASE_NAME: {{ .Values.postgresql.auth.database | quote }}
+  DATABASE_USER: {{ .Values.postgresql.auth.username | quote }}
+  
+  # Redis
+  REDIS_HOST: {{ include "backtrack.redis.host" . | quote }}
+  REDIS_PORT: {{ include "backtrack.redis.port" . | quote }}
+  
+  # Neo4j
+  NEO4J_URI: {{ include "backtrack.neo4j.uri" . | quote }}
+  NEO4J_USER: "neo4j"
+  
+  # Object Storage
+  OBJECT_STORAGE_TYPE: {{ .Values.objectStorage.type | quote }}
+  OBJECT_STORAGE_ENDPOINT: {{ include "backtrack.objectStorage.endpoint" . | quote }}
+  {{- if eq .Values.objectStorage.type "s3" }}
+  S3_BUCKET: {{ .Values.objectStorage.s3.bucket | quote }}
+  S3_REGION: {{ .Values.objectStorage.s3.region | quote }}
+  {{- end }}
+  
+  # Embedding Models
+  {{- if .Values.embeddingService.models.siglip.enabled }}
+  SIGLIP_MODEL: {{ .Values.embeddingService.models.siglip.model | quote }}
+  SIGLIP_CACHE_DIR: {{ .Values.embeddingService.models.siglip.cacheDir | quote }}
+  {{- end }}
+  {{- if .Values.embeddingService.models.clip.enabled }}
+  CLIP_MODEL: {{ .Values.embeddingService.models.clip.model | quote }}
+  CLIP_CACHE_DIR: {{ .Values.embeddingService.models.clip.cacheDir | quote }}
+  {{- end }}
+  {{- if .Values.embeddingService.models.yoloWorld.enabled }}
+  YOLO_MODEL: {{ .Values.embeddingService.models.yoloWorld.model | quote }}
+  YOLO_CACHE_DIR: {{ .Values.embeddingService.models.yoloWorld.cacheDir | quote }}
+  {{- end }}

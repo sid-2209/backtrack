@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: backtrack
+  labels:
+    app.kubernetes.io/name: backtrack
+    app.kubernetes.io/part-of: backtrack
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: backtrack-quota
+  namespace: backtrack
+spec:
+  hard:
+    requests.cpu: "100"
+    requests.memory: 200Gi
+    limits.cpu: "200"
+    limits.memory: 400Gi
+    persistentvolumeclaims: "50"
+    services: "20"
+    secrets: "100"
+    configmaps: "100"
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: backtrack-limits
+  namespace: backtrack
+spec:
+  limits:
+    - default:
+        cpu: "2"
+        memory: 4Gi
+      defaultRequest:
+        cpu: "500m"
+        memory: 1Gi
+      type: Container

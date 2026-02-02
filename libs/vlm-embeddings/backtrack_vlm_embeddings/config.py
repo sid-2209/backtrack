@@ -30,6 +30,10 @@ class EmbeddingConfig(BaseModel):
     )
     
     # Object detection
+    extract_objects: bool = Field(
+        default=True,
+        description="Whether to run object detection"
+    )
     object_detector_model: str = Field(
         default="yolov8x-worldv2.pt",
         description="YOLO-World model for object detection"

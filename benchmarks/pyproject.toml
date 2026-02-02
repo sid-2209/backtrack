@@ -1,0 +1,13 @@
+[project]
+name = "backtrack-benchmarks"
+version = "0.1.0"
+description = "Performance benchmarks for Backtrack"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.26.0",
+    "Pillow>=10.0.0",
+    "rich>=13.0.0",
+]
+
+[project.scripts]
+backtrack-benchmark = "benchmark_runner:main"

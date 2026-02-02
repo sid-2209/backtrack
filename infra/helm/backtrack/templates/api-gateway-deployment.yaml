@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "backtrack.fullname" . }}-api-gateway
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: api-gateway
+spec:
+  {{- if not .Values.apiGateway.autoscaling.enabled }}
+  replicas: {{ .Values.apiGateway.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app: api-gateway
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app: api-gateway
+    spec:
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: api-gateway
+          image: "{{ .Values.global.imageRegistry }}{{ .Values.apiGateway.image.repository }}:{{ .Values.apiGateway.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.apiGateway.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: BACKTRACK_EMBEDDING_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-embedding-service:8001"
+            - name: BACKTRACK_SCENE_GRAPH_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-scene-graph-service:8002"
+            - name: BACKTRACK_INGESTION_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-visual-ingestion:8003"
+            - name: BACKTRACK_QUERY_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-query-service:8004"
+            - name: BACKTRACK_ATTENTION_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-attention-service:8005"
+            - name: BACKTRACK_LIFECYCLE_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-lifecycle-manager:8006"
+            - name: BACKTRACK_VIDEO_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-video-service:8007"
+            - name: JWT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: jwt-secret-key
+            {{- with .Values.apiGateway.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "backtrack.fullname" . }}-config
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readiness
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.apiGateway.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- with .Values.apiGateway.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- with .Values.apiGateway.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.apiGateway.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.apiGateway.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.apiGateway.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

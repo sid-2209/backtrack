@@ -8,12 +8,37 @@ dependencies = [
     "pytest-asyncio>=0.23.0",
     "httpx>=0.26.0",
     "pillow>=10.2.0",
+    "numpy>=1.26.0",
+    "pyyaml>=6.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest-cov>=4.1.0",
+    "pytest-xdist>=3.5.0",
+    "pytest-timeout>=2.2.0",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["integration", "unit"]
+testpaths = ["e2e", "integration", "unit"]
 asyncio_mode = "auto"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "integration: marks tests as integration tests",
+    "e2e: marks tests as end-to-end tests",
+]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["../apps", "../libs", "../sdks"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise NotImplementedError",
+    "if TYPE_CHECKING:",
 ]

@@ -1,0 +1,91 @@
+{{- if .Values.vectorEngine.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "backtrack.fullname" . }}-vector-engine
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: vector-engine
+spec:
+  serviceName: {{ include "backtrack.fullname" . }}-vector-engine
+  replicas: {{ .Values.vectorEngine.replicas }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: vector-engine
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9092"
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: vector-engine
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      containers:
+        - name: vector-engine
+          image: "{{ .Values.vectorEngine.image.repository }}:{{ .Values.vectorEngine.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.vectorEngine.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8082
+              protocol: TCP
+            - name: grpc
+              containerPort: 50052
+              protocol: TCP
+            - name: metrics
+              containerPort: 9092
+              protocol: TCP
+          env:
+            - name: BACKTRACK_DATA_DIR
+              value: "/data"
+            - name: BACKTRACK_HTTP_PORT
+              value: "8082"
+            - name: BACKTRACK_GRPC_PORT
+              value: "50052"
+            - name: BACKTRACK_METRICS_PORT
+              value: "9092"
+            - name: RUST_LOG
+              value: {{ .Values.global.logLevel | quote }}
+            - name: BACKTRACK_DEFAULT_DIMENSION
+              value: {{ .Values.vectorEngine.config.defaultDimension | quote }}
+          resources:
+            {{- toYaml .Values.vectorEngine.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      {{- with .Values.vectorEngine.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.vectorEngine.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: {{ .Values.vectorEngine.persistence.storageClass | default "standard" }}
+        resources:
+          requests:
+            storage: {{ .Values.vectorEngine.persistence.size | default "100Gi" }}
+{{- end }}

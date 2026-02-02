@@ -1,0 +1,459 @@
+"""
+Backtrack GraphQL Schema
+
+Flexible GraphQL API for complex memory queries.
+"""
+
+# =============================================================================
+# Scalars
+# =============================================================================
+
+scalar DateTime
+scalar JSON
+scalar Base64
+
+# =============================================================================
+# Core Types
+# =============================================================================
+
+type BoundingBox {
+  x: Float!
+  y: Float!
+  width: Float!
+  height: Float!
+}
+
+type Embedding {
+  values: [Float!]!
+  dimension: Int!
+  model: String!
+}
+
+type ImageUrls {
+  thumbnail: String
+  medium: String
+  full: String!
+}
+
+# =============================================================================
+# Visual Memory Types
+# =============================================================================
+
+type VisualMemory {
+  id: ID!
+  userId: String!
+  tenantId: String!
+  content: String
+  sceneEmbedding: Embedding
+  textEmbedding: Embedding
+  objects: [ObjectDetection!]!
+  sceneGraph: SceneGraph
+  attentionMap: AttentionMap
+  imageUrls: ImageUrls!
+  metadata: JSON
+  createdAt: DateTime!
+  updatedAt: DateTime!
+}
+
+type ObjectDetection {
+  id: ID!
+  label: String!
+  bbox: BoundingBox!
+  confidence: Float!
+  embedding: Embedding
+  attributes: JSON
+}
+
+type SpatialRelationship {
+  subjectId: ID!
+  relation: SpatialRelationType!
+  objectId: ID!
+  distance: Float
+  confidence: Float!
+}
+
+enum SpatialRelationType {
+  LEFT_OF
+  RIGHT_OF
+  ABOVE
+  BELOW
+  CONTAINS
+  CONTAINED_BY
+  OVERLAPS
+  ADJACENT_TO
+  CONNECTED_TO
+  PART_OF
+  USES
+  DISPLAYS
+  ANNOTATES
+}
+
+type SceneGraph {
+  id: ID!
+  memoryId: ID!
+  objects: [ObjectDetection!]!
+  relationships: [SpatialRelationship!]!
+  description: String
+  createdAt: DateTime!
+}
+
+type SaliencyRegion {
+  bbox: BoundingBox!
+  score: Float!
+  label: String
+}
+
+type AttentionMap {
+  id: ID!
+  memoryId: ID!
+  model: String!
+  heatmapUrl: String
+  attentionEmbedding: Embedding
+  saliencyRegions: [SaliencyRegion!]!
+  taskContext: String
+  createdAt: DateTime!
+}
+
+# =============================================================================
+# Video Memory Types
+# =============================================================================
+
+type VideoMemory {
+  id: ID!
+  memoryId: ID!
+  userId: String!
+  durationMs: Int!
+  fps: Float!
+  width: Int!
+  height: Int!
+  keyframes: [VideoKeyframe!]!
+  metadata: JSON
+  createdAt: DateTime!
+}
+
+type VideoKeyframe {
+  frameNumber: Int!
+  timestampMs: Int!
+  frameUrl: String!
+  thumbnailUrl: String
+  isSceneChange: Boolean!
+  sceneChangeScore: Float
+  sceneGraph: SceneGraph
+}
+
+type VideoMoment {
+  videoId: ID!
+  frameNumber: Int!
+  timestampMs: Int!
+  frameUrl: String!
+  score: Float!
+  context: String
+}
+
+# =============================================================================
+# Query Results
+# =============================================================================
+
+type VisualMemoryResult {
+  memory: VisualMemory!
+  similarity: Float!
+}
+
+type VisualMemoryConnection {
+  edges: [VisualMemoryEdge!]!
+  pageInfo: PageInfo!
+  totalCount: Int!
+}
+
+type VisualMemoryEdge {
+  node: VisualMemory!
+  cursor: String!
+  similarity: Float
+}
+
+type PageInfo {
+  hasNextPage: Boolean!
+  hasPreviousPage: Boolean!
+  startCursor: String
+  endCursor: String
+}
+
+type QueryMetrics {
+  queryTimeMs: Int!
+  vectorSearchTimeMs: Int
+  graphSearchTimeMs: Int
+  fusionTimeMs: Int
+}
+
+# =============================================================================
+# Inputs
+# =============================================================================
+
+input VisualContentInput {
+  imageBytes: Base64
+  imageUrl: String
+  base64Data: String
+  mimeType: String
+}
+
+input StoreVisualMemoryInput {
+  userId: String!
+  tenantId: String
+  visualContent: VisualContentInput!
+  content: String
+  extractSceneGraph: Boolean = true
+  storeMultiResolution: Boolean = true
+  attentionData: Base64
+  attentionModel: String
+  metadata: JSON
+}
+
+input QueryVisualMemoryInput {
+  userId: String!
+  text: String!
+  topK: Int = 10
+  minSimilarity: Float = 0.0
+  includeSceneGraph: Boolean = false
+  includeAttention: Boolean = false
+  metadataFilter: JSON
+}
+
+input FindSimilarInput {
+  userId: String!
+  referenceImage: VisualContentInput!
+  topK: Int = 10
+  minSimilarity: Float = 0.5
+}
+
+input SpatialConstraintInput {
+  subject: String!
+  relation: SpatialRelationType!
+  object: String!
+  attributes: JSON
+}
+
+input SpatialQueryInput {
+  userId: String!
+  constraints: [SpatialConstraintInput!]!
+  textQuery: String
+  topK: Int = 10
+}
+
+input HybridQueryInput {
+  userId: String!
+  textQuery: String
+  referenceImage: VisualContentInput
+  spatialConstraints: [SpatialConstraintInput!]
+  topK: Int = 20
+  vectorWeight: Float = 0.6
+  includeSceneGraph: Boolean = false
+  includeAttention: Boolean = false
+}
+
+input StoreVideoInput {
+  userId: String!
+  tenantId: String
+  videoUrl: String
+  videoBytes: Base64
+  content: String
+  extractKeyframes: Boolean = true
+  generateSceneGraphs: Boolean = true
+  trackObjects: Boolean = false
+  keyframeIntervalSec: Float = 2.0
+  metadata: JSON
+}
+
+input FindMomentsInput {
+  userId: String!
+  videoId: ID!
+  query: String!
+  topK: Int = 10
+}
+
+input CaptureAttentionInput {
+  memoryId: ID!
+  model: String!
+  attentionData: Base64!
+  originalImage: VisualContentInput
+  taskContext: String
+  layerWeights: [Float!]
+}
+
+# =============================================================================
+# Queries
+# =============================================================================
+
+type Query {
+  # Visual Memory Queries
+  visualMemory(id: ID!, userId: String!): VisualMemory
+  
+  visualMemories(
+    userId: String!
+    first: Int = 20
+    after: String
+    metadataFilter: JSON
+  ): VisualMemoryConnection!
+  
+  queryVisualMemories(input: QueryVisualMemoryInput!): [VisualMemoryResult!]!
+  
+  findSimilarVisuals(input: FindSimilarInput!): [VisualMemoryResult!]!
+  
+  spatialQuery(input: SpatialQueryInput!): [VisualMemoryResult!]!
+  
+  hybridQuery(input: HybridQueryInput!): [VisualMemoryResult!]!
+  
+  # Scene Graph Queries
+  sceneGraph(memoryId: ID!): SceneGraph
+  
+  querySceneGraphs(
+    userId: String!
+    constraints: [SpatialConstraintInput!]!
+    topK: Int = 10
+  ): [SceneGraph!]!
+  
+  # Attention Queries
+  attentionMap(memoryId: ID!): AttentionMap
+  
+  queryByAttention(
+    attentionEmbedding: [Float!]!
+    modelFilter: String
+    topK: Int = 10
+  ): [AttentionMap!]!
+  
+  # Video Queries
+  videoMemory(id: ID!, userId: String!): VideoMemory
+  
+  findMoments(input: FindMomentsInput!): [VideoMoment!]!
+  
+  # Analytics
+  memoryStats(userId: String!, tenantId: String): MemoryStats!
+}
+
+# =============================================================================
+# Mutations
+# =============================================================================
+
+type Mutation {
+  # Visual Memory Mutations
+  storeVisualMemory(input: StoreVisualMemoryInput!): StoreVisualMemoryPayload!
+  
+  deleteVisualMemory(id: ID!, userId: String!): DeletePayload!
+  
+  updateVisualMemoryMetadata(
+    id: ID!
+    userId: String!
+    metadata: JSON!
+  ): VisualMemory!
+  
+  # Scene Graph Mutations
+  regenerateSceneGraph(memoryId: ID!): SceneGraph!
+  
+  # Attention Mutations
+  captureAttention(input: CaptureAttentionInput!): CaptureAttentionPayload!
+  
+  # Video Mutations
+  storeVideo(input: StoreVideoInput!): StoreVideoPayload!
+  
+  deleteVideo(id: ID!, userId: String!): DeletePayload!
+  
+  # Bulk Operations
+  bulkDeleteMemories(
+    userId: String!
+    memoryIds: [ID!]!
+  ): BulkDeletePayload!
+  
+  # Admin
+  purgeUserMemories(
+    userId: String!
+    before: DateTime
+  ): PurgePayload!
+}
+
+# =============================================================================
+# Subscriptions
+# =============================================================================
+
+type Subscription {
+  # Video processing progress
+  videoProcessingProgress(videoId: ID!): VideoProcessingUpdate!
+  
+  # Real-time memory updates
+  memoryCreated(userId: String!): VisualMemory!
+  
+  memoryDeleted(userId: String!): ID!
+}
+
+type VideoProcessingUpdate {
+  videoId: ID!
+  stage: VideoProcessingStage!
+  progress: Float!
+  message: String
+}
+
+enum VideoProcessingStage {
+  UPLOADING
+  EXTRACTING
+  EMBEDDING
+  GRAPHING
+  COMPLETE
+  FAILED
+}
+
+# =============================================================================
+# Payloads
+# =============================================================================
+
+type StoreVisualMemoryPayload {
+  memory: VisualMemory!
+  processingTimeMs: Int!
+}
+
+type DeletePayload {
+  success: Boolean!
+  id: ID!
+}
+
+type BulkDeletePayload {
+  success: Boolean!
+  deletedCount: Int!
+  failedIds: [ID!]!
+}
+
+type PurgePayload {
+  success: Boolean!
+  purgedCount: Int!
+}
+
+type CaptureAttentionPayload {
+  attentionMap: AttentionMap!
+  processingTimeMs: Int!
+}
+
+type StoreVideoPayload {
+  videoMemory: VideoMemory!
+  processingTimeMs: Int!
+}
+
+# =============================================================================
+# Analytics Types
+# =============================================================================
+
+type MemoryStats {
+  totalMemories: Int!
+  totalVideos: Int!
+  totalSceneGraphs: Int!
+  totalAttentionMaps: Int!
+  storageUsedBytes: Int!
+  memoryCountByDay: [DayCount!]!
+  topObjectLabels: [LabelCount!]!
+}
+
+type DayCount {
+  date: String!
+  count: Int!
+}
+
+type LabelCount {
+  label: String!
+  count: Int!
+}

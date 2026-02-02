@@ -1,11 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
-    "apps/embedding-service",
-    "apps/query-service",
-    "libs/vlm-embeddings",
-    "libs/scene-graph",
-    "libs/common",
+    "libs/vector-engine",
 ]
 
 [workspace.package]

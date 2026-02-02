@@ -31,6 +31,8 @@ pip install backtrack
 npm install @backtrack/sdk
 ```
 
+### Python
+
 ```python
 from backtrack import BacktrackClient, VisualContent
 
@@ -52,35 +54,135 @@ results = client.visual.query(
 )
 ```
 
+### TypeScript
+
+```typescript
+import { BacktrackClient } from '@backtrack/sdk';
+
+const client = new BacktrackClient({ apiKey: 'bt_...' });
+
+// Store visual memory
+const memory = await client.visual.store({
+  userId: 'user_123',
+  imageBase64: base64Image,
+  content: 'Q3 revenue dashboard',
+  generateSceneGraph: true,
+});
+
+// Query with React hooks
+import { useVisualMemory } from '@backtrack/sdk/react';
+
+function App() {
+  const { query, results, isLoading } = useVisualMemory({ userId: 'user_123' });
+  // ...
+}
+```
+
+## Agent Framework Integrations
+
+### LangChain
+
+```python
+from langchain_backtrack import BacktrackVisualMemory, get_backtrack_tools
+
+memory = BacktrackVisualMemory(api_key="bt_...", user_id="user_123")
+tools = get_backtrack_tools(api_key="bt_...", user_id="user_123")
+
+agent = create_react_agent(llm=llm, tools=tools, memory=memory)
+```
+
+### LlamaIndex
+
+```python
+from llama_index_backtrack import BacktrackRetriever
+
+retriever = BacktrackRetriever(api_key="bt_...", user_id="user_123")
+index = VectorStoreIndex.from_vector_store(BacktrackVectorStore(...))
+```
+
+### CrewAI
+
+```python
+from crewai_backtrack import BacktrackCrewMemory, backtrack_tools
+
+memory = BacktrackCrewMemory(api_key="bt_...", crew_id="research")
+tools = backtrack_tools(api_key="bt_...", user_id="user_123")
+```
+
 ## Repository Structure
 
 ```
 backtrack/
 ├── apps/                    # Microservices
-│   ├── api-gateway/         # Kong/API Gateway
+│   ├── api-gateway/         # FastAPI API Gateway
 │   ├── visual-ingestion/    # VLM-native ingestion
-│   ├── scene-graph-service/ # Scene graph generation (ISGR)
-│   ├── embedding-service/   # Multimodal embeddings
+│   ├── scene-graph-service/ # Scene graph generation
+│   ├── embedding-service/   # SigLIP 2 embeddings
 │   ├── query-service/       # Cross-modal retrieval
 │   ├── attention-service/   # Attention heatmap processing
 │   ├── video-service/       # Video frame memory
-│   └── lifecycle-manager/   # Memory consolidation
+│   └── lifecycle-manager/   # Memory decay & compliance
 ├── libs/                    # Shared libraries
 │   ├── vlm-embeddings/      # SigLIP, CLIP integration
 │   ├── scene-graph/         # Scene graph utilities
-│   ├── spatial-reasoning/   # Spatial CoT
+│   ├── spatial-reasoning/   # Spatial CoT reasoning
 │   ├── cross-modal/         # Fusion algorithms
-│   └── common/              # Shared utilities
+│   ├── storage/             # Database models
+│   └── common/              # Auth, middleware
 ├── sdks/                    # Client SDKs
 │   ├── python/              # pip install backtrack
+│   │   └── integrations/    # LangChain, LlamaIndex, CrewAI
 │   └── typescript/          # npm install @backtrack/sdk
-├── models/                  # ML models
 ├── infra/                   # Infrastructure as Code
-│   ├── terraform/
-│   └── kubernetes/
-├── benchmarks/              # VLM memory benchmarks
-└── tests/                   # Test suites
+│   ├── terraform/           # AWS/GCP modules
+│   ├── kubernetes/          # K8s manifests
+│   └── docker/              # Docker Compose
+├── benchmarks/              # Performance benchmarks
+└── tests/                   # E2E & integration tests
 ```
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        Client SDKs                               │
+│         Python │ TypeScript │ LangChain │ LlamaIndex │ CrewAI   │
+└─────────────────────────────────────────────────────────────────┘
+                                 │
+                    ┌────────────▼────────────┐
+                    │      API Gateway        │
+                    │   (Auth, Rate Limit)    │
+                    └────────────┬────────────┘
+                                 │
+        ┌───────────┬────────────┼────────────┬───────────┐
+        ▼           ▼            ▼            ▼           ▼
+   ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐
+   │ Visual  │ │ Query   │ │Embedding│ │ Video   │ │Attention│
+   │Ingestion│ │ Service │ │ Service │ │ Service │ │ Service │
+   └────┬────┘ └────┬────┘ └────┬────┘ └────┬────┘ └────┬────┘
+        │           │            │            │           │
+        └───────────┴────────────┼────────────┴───────────┘
+                                 │
+        ┌───────────┬────────────┼────────────┬───────────┐
+        ▼           ▼            ▼            ▼           ▼
+   ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐ ┌─────────┐
+   │PostgreSQL│ │  Neo4j  │ │  Redis  │ │  MinIO  │ │ Model   │
+   │(pgvector)│ │(Graphs) │ │ (Cache) │ │ (Blobs) │ │ Cache   │
+   └─────────┘ └─────────┘ └─────────┘ └─────────┘ └─────────┘
+```
+
+## Key Features
+
+| Feature | Description |
+|---------|-------------|
+| **SigLIP 2 Embeddings** | 1152-dim visual embeddings with localization |
+| **Scene Graphs** | YOLO-World detection + spatial relationships |
+| **Spatial Queries** | "Find chart left_of table" |
+| **Attention Capture** | Store VLM attention patterns |
+| **Video Memory** | Keyframe extraction & temporal graphs |
+| **Memory Decay** | Ebbinghaus forgetting curves |
+| **Multi-Tenant** | Isolated user/org data |
+| **GDPR/CCPA** | Right to be forgotten |
 
 ## Documentation
 

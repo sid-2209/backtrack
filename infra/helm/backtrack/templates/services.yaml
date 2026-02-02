@@ -1,0 +1,143 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-api-gateway
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: api-gateway
+spec:
+  type: {{ .Values.apiGateway.service.type }}
+  ports:
+    - port: {{ .Values.apiGateway.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: api-gateway
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-embedding-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: embedding-service
+spec:
+  type: {{ .Values.embeddingService.service.type }}
+  ports:
+    - port: {{ .Values.embeddingService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: embedding-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-visual-ingestion
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: visual-ingestion
+spec:
+  type: {{ .Values.visualIngestion.service.type }}
+  ports:
+    - port: {{ .Values.visualIngestion.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: visual-ingestion
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-query-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: query-service
+spec:
+  type: {{ .Values.queryService.service.type }}
+  ports:
+    - port: {{ .Values.queryService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: query-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-scene-graph-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: scene-graph-service
+spec:
+  type: {{ .Values.sceneGraphService.service.type }}
+  ports:
+    - port: {{ .Values.sceneGraphService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: scene-graph-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-attention-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: attention-service
+spec:
+  type: {{ .Values.attentionService.service.type }}
+  ports:
+    - port: {{ .Values.attentionService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: attention-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-video-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: video-service
+spec:
+  type: {{ .Values.videoService.service.type }}
+  ports:
+    - port: {{ .Values.videoService.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: video-service
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "backtrack.fullname" . }}-lifecycle-manager
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app: lifecycle-manager
+spec:
+  type: {{ .Values.lifecycleManager.service.type }}
+  ports:
+    - port: {{ .Values.lifecycleManager.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    {{- include "backtrack.selectorLabels" . | nindent 4 }}
+    app: lifecycle-manager

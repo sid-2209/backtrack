@@ -59,18 +59,21 @@ class SigLIPEncoder(BaseEncoder):
         self.device = device
         self.use_fp16 = use_fp16
         self._model = None
-        self._processor = None
+        self._image_processor = None
+        self._tokenizer = None
         
     def _load_model(self) -> None:
         """Lazy load the model."""
         if self._model is not None:
             return
             
-        from transformers import AutoModel, AutoProcessor
+        from transformers import SiglipModel, SiglipImageProcessor, SiglipTokenizer
         
         logger.info(f"Loading SigLIP model: {self.model_name}")
-        self._processor = AutoProcessor.from_pretrained(self.model_name)
-        self._model = AutoModel.from_pretrained(self.model_name)
+        # Use explicit classes for transformers 5.x compatibility
+        self._image_processor = SiglipImageProcessor.from_pretrained(self.model_name)
+        self._tokenizer = SiglipTokenizer.from_pretrained(self.model_name)
+        self._model = SiglipModel.from_pretrained(self.model_name)
         
         if self.use_fp16 and self.device == "cuda":
             self._model = self._model.half()
@@ -79,19 +82,31 @@ class SigLIPEncoder(BaseEncoder):
         self._model.eval()
         logger.info("SigLIP model loaded successfully")
     
+    def _extract_embedding(self, outputs) -> np.ndarray:
+        """Extract embedding from model output (handles transformers 5.x API)."""
+        if hasattr(outputs, 'pooler_output') and outputs.pooler_output is not None:
+            return outputs.pooler_output.cpu().numpy()
+        elif hasattr(outputs, 'last_hidden_state'):
+            # Mean pool over sequence dimension
+            return outputs.last_hidden_state.mean(dim=1).cpu().numpy()
+        elif isinstance(outputs, torch.Tensor):
+            return outputs.cpu().numpy()
+        else:
+            raise ValueError(f"Unknown output type: {type(outputs)}")
+    
     @torch.no_grad()
     def encode_image(self, image: Image.Image) -> np.ndarray:
         """Encode a single image."""
         self._load_model()
         
-        inputs = self._processor(images=image, return_tensors="pt")
+        inputs = self._image_processor(images=image, return_tensors="pt")
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         
         if self.use_fp16 and self.device == "cuda":
             inputs = {k: v.half() if v.dtype == torch.float32 else v for k, v in inputs.items()}
         
         outputs = self._model.get_image_features(**inputs)
-        embedding = outputs.cpu().numpy().flatten()
+        embedding = self._extract_embedding(outputs).flatten()
         
         # L2 normalize
         embedding = embedding / np.linalg.norm(embedding)
@@ -102,11 +117,11 @@ class SigLIPEncoder(BaseEncoder):
         """Encode text."""
         self._load_model()
         
-        inputs = self._processor(text=text, return_tensors="pt", padding=True)
+        inputs = self._tokenizer(text=text, return_tensors="pt", padding=True)
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         
         outputs = self._model.get_text_features(**inputs)
-        embedding = outputs.cpu().numpy().flatten()
+        embedding = self._extract_embedding(outputs).flatten()
         
         # L2 normalize
         embedding = embedding / np.linalg.norm(embedding)
@@ -117,14 +132,14 @@ class SigLIPEncoder(BaseEncoder):
         """Encode batch of images."""
         self._load_model()
         
-        inputs = self._processor(images=images, return_tensors="pt", padding=True)
+        inputs = self._image_processor(images=images, return_tensors="pt", padding=True)
         inputs = {k: v.to(self.device) for k, v in inputs.items()}
         
         if self.use_fp16 and self.device == "cuda":
             inputs = {k: v.half() if v.dtype == torch.float32 else v for k, v in inputs.items()}
         
         outputs = self._model.get_image_features(**inputs)
-        embeddings = outputs.cpu().numpy()
+        embeddings = self._extract_embedding(outputs)
         
         # L2 normalize each embedding
         norms = np.linalg.norm(embeddings, axis=1, keepdims=True)

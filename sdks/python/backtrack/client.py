@@ -12,6 +12,7 @@ import httpx
 from backtrack.config import BacktrackConfig
 from backtrack.visual import VisualMemory
 from backtrack.video import VideoMemory
+from backtrack.attention import AttentionCapture
 
 
 class BacktrackClient:
@@ -78,6 +79,7 @@ class BacktrackClient:
         # Initialize sub-clients
         self._visual: Optional[VisualMemory] = None
         self._video: Optional[VideoMemory] = None
+        self._attention: Optional[AttentionCapture] = None
     
     @property
     def visual(self) -> VisualMemory:
@@ -92,6 +94,59 @@ class BacktrackClient:
         if self._video is None:
             self._video = VideoMemory(self._http_client, self._config)
         return self._video
+    
+    @property
+    def attention(self) -> AttentionCapture:
+        """Access attention capture APIs."""
+        if self._attention is None:
+            self._attention = AttentionCapture(self._http_client, self._config)
+        return self._attention
+    
+    def store(
+        self,
+        user_id: str,
+        content: str,
+        metadata: Optional[dict] = None,
+    ):
+        """Store a text memory (convenience method)."""
+        return self._http_client.post(
+            "/memories",
+            json={
+                "user_id": user_id,
+                "content": content,
+                "metadata": metadata or {},
+            },
+        ).json()
+    
+    def query(
+        self,
+        user_id: str,
+        query: str,
+        limit: int = 10,
+        metadata_filter: Optional[dict] = None,
+    ):
+        """Query memories (convenience method)."""
+        response = self._http_client.post(
+            "/memories/query",
+            json={
+                "user_id": user_id,
+                "query": query,
+                "limit": limit,
+                "metadata_filter": metadata_filter,
+            },
+        )
+        return response.json()
+    
+    def delete(
+        self,
+        user_id: str,
+        memory_id: str,
+    ):
+        """Delete a memory."""
+        return self._http_client.delete(
+            f"/memories/{memory_id}",
+            params={"user_id": user_id},
+        ).json()
     
     def close(self) -> None:
         """Close the HTTP client."""

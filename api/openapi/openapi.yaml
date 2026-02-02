@@ -1,0 +1,1330 @@
+openapi: 3.1.0
+info:
+  title: Backtrack API
+  description: |
+    Enterprise Memory Layer for Vision Language AI Agents.
+    
+    Backtrack provides VLM-native memory storage, scene graph reasoning,
+    cross-modal retrieval, and attention pattern storage.
+  version: 1.0.0
+  contact:
+    name: Backtrack Support
+    email: support@backtrack.ai
+    url: https://backtrack.ai/support
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+  x-logo:
+    url: https://backtrack.ai/logo.png
+    altText: Backtrack Logo
+
+servers:
+  - url: https://api.backtrack.ai/v1
+    description: Production
+  - url: https://api.staging.backtrack.ai/v1
+    description: Staging
+  - url: http://localhost:8000/v1
+    description: Local Development
+
+security:
+  - BearerAuth: []
+  - ApiKeyAuth: []
+
+tags:
+  - name: Visual Memory
+    description: Store and query visual memories with scene graphs
+  - name: Scene Graph
+    description: Scene graph generation and spatial queries
+  - name: Attention
+    description: VLM attention heatmap capture and retrieval
+  - name: Video
+    description: Video memory with keyframe extraction
+  - name: Embedding
+    description: Multimodal embedding generation
+  - name: Health
+    description: Health and readiness checks
+
+paths:
+  # ===========================================================================
+  # Health Endpoints
+  # ===========================================================================
+  /health:
+    get:
+      tags: [Health]
+      summary: Health check
+      operationId: healthCheck
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /readiness:
+    get:
+      tags: [Health]
+      summary: Readiness check
+      operationId: readinessCheck
+      security: []
+      responses:
+        '200':
+          description: Service is ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadinessResponse'
+
+  # ===========================================================================
+  # Visual Memory Endpoints
+  # ===========================================================================
+  /memories:
+    post:
+      tags: [Visual Memory]
+      summary: Store visual memory
+      description: |
+        Store a visual memory with optional scene graph extraction,
+        multi-resolution storage, and attention capture.
+      operationId: storeVisualMemory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreMemoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StoreMemoryMultipart'
+      responses:
+        '201':
+          description: Memory stored successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisualMemory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+    get:
+      tags: [Visual Memory]
+      summary: List visual memories
+      operationId: listMemories
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Since'
+      responses:
+        '200':
+          description: List of memories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemoryListResponse'
+
+  /memories/{memory_id}:
+    get:
+      tags: [Visual Memory]
+      summary: Get visual memory
+      operationId: getMemory
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/UserId'
+        - name: include_scene_graph
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: include_attention
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: Memory details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisualMemory'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Visual Memory]
+      summary: Delete visual memory
+      operationId: deleteMemory
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: Memory deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /memories/query:
+    post:
+      tags: [Visual Memory]
+      summary: Query visual memories
+      description: |
+        Cross-modal query combining text search, visual similarity,
+        and scene graph matching.
+      operationId: queryMemories
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QueryRequest'
+      responses:
+        '200':
+          description: Query results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryResponse'
+
+  /memories/similar:
+    post:
+      tags: [Visual Memory]
+      summary: Find similar visuals
+      operationId: findSimilar
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimilarityRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SimilarityMultipart'
+      responses:
+        '200':
+          description: Similar memories
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryResponse'
+
+  /memories/spatial:
+    post:
+      tags: [Visual Memory]
+      summary: Spatial query
+      description: |
+        Query memories using spatial relationships from scene graphs.
+        Supports Chain-of-Thought spatial reasoning.
+      operationId: spatialQuery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SpatialQueryRequest'
+      responses:
+        '200':
+          description: Spatial query results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryResponse'
+
+  /memories/hybrid:
+    post:
+      tags: [Visual Memory]
+      summary: Hybrid query
+      description: |
+        Combined text, visual, and spatial query with configurable weights.
+      operationId: hybridQuery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HybridQueryRequest'
+      responses:
+        '200':
+          description: Hybrid query results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueryResponse'
+
+  # ===========================================================================
+  # Scene Graph Endpoints
+  # ===========================================================================
+  /scene-graphs:
+    post:
+      tags: [Scene Graph]
+      summary: Generate scene graph
+      operationId: generateSceneGraph
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenerateSceneGraphRequest'
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+                detect_interactions:
+                  type: boolean
+                  default: true
+      responses:
+        '200':
+          description: Generated scene graph
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SceneGraph'
+
+  /scene-graphs/{memory_id}:
+    get:
+      tags: [Scene Graph]
+      summary: Get scene graph
+      operationId: getSceneGraph
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+      responses:
+        '200':
+          description: Scene graph
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SceneGraph'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /scene-graphs/query:
+    post:
+      tags: [Scene Graph]
+      summary: Query scene graphs
+      operationId: querySceneGraphs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SceneGraphQueryRequest'
+      responses:
+        '200':
+          description: Matching scene graphs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SceneGraphQueryResponse'
+
+  # ===========================================================================
+  # Attention Endpoints
+  # ===========================================================================
+  /attention:
+    post:
+      tags: [Attention]
+      summary: Capture attention
+      description: |
+        Store VLM attention heatmap from GPT-4V, Claude 3, or Gemini.
+      operationId: captureAttention
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureAttentionRequest'
+      responses:
+        '201':
+          description: Attention captured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionMap'
+
+  /attention/{memory_id}:
+    get:
+      tags: [Attention]
+      summary: Get attention map
+      operationId: getAttention
+      parameters:
+        - $ref: '#/components/parameters/MemoryId'
+      responses:
+        '200':
+          description: Attention map
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionMap'
+
+  /attention/query:
+    post:
+      tags: [Attention]
+      summary: Query by attention patterns
+      operationId: queryByAttention
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AttentionQueryRequest'
+      responses:
+        '200':
+          description: Matching attention patterns
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AttentionQueryResponse'
+
+  # ===========================================================================
+  # Video Endpoints
+  # ===========================================================================
+  /videos:
+    post:
+      tags: [Video]
+      summary: Store video memory
+      operationId: storeVideo
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StoreVideoRequest'
+      responses:
+        '202':
+          description: Video processing started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoProcessingResponse'
+
+  /videos/{video_id}:
+    get:
+      tags: [Video]
+      summary: Get video memory
+      operationId: getVideo
+      parameters:
+        - name: video_id
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: '#/components/parameters/UserId'
+        - name: include_keyframes
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Video memory
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoMemory'
+
+  /videos/{video_id}/moments:
+    post:
+      tags: [Video]
+      summary: Find video moments
+      operationId: findMoments
+      parameters:
+        - name: video_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FindMomentsRequest'
+      responses:
+        '200':
+          description: Video moments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FindMomentsResponse'
+
+  # ===========================================================================
+  # Embedding Endpoints
+  # ===========================================================================
+  /embed/image:
+    post:
+      tags: [Embedding]
+      summary: Generate image embeddings
+      operationId: embedImage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmbedImageRequest'
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                image:
+                  type: string
+                  format: binary
+                include_objects:
+                  type: boolean
+                  default: false
+      responses:
+        '200':
+          description: Image embeddings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmbedImageResponse'
+
+  /embed/text:
+    post:
+      tags: [Embedding]
+      summary: Generate text embeddings
+      operationId: embedText
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmbedTextRequest'
+      responses:
+        '200':
+          description: Text embedding
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmbedTextResponse'
+
+  /embed/batch:
+    post:
+      tags: [Embedding]
+      summary: Batch embed
+      operationId: embedBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmbedBatchRequest'
+      responses:
+        '200':
+          description: Batch embeddings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmbedBatchResponse'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT token from authentication
+
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key (starts with bt_)
+
+  parameters:
+    UserId:
+      name: user_id
+      in: query
+      required: true
+      schema:
+        type: string
+      description: User identifier
+
+    MemoryId:
+      name: memory_id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Memory identifier
+
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+    Since:
+      name: since
+      in: query
+      schema:
+        type: string
+        format: date-time
+      description: Return memories created after this timestamp
+
+  schemas:
+    # Health
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+        service:
+          type: string
+        version:
+          type: string
+
+    ReadinessResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ready, degraded]
+        services:
+          type: object
+          additionalProperties:
+            type: boolean
+
+    # Core Types
+    BoundingBox:
+      type: object
+      properties:
+        x:
+          type: number
+          minimum: 0
+          maximum: 1
+        y:
+          type: number
+          minimum: 0
+          maximum: 1
+        width:
+          type: number
+          minimum: 0
+          maximum: 1
+        height:
+          type: number
+          minimum: 0
+          maximum: 1
+      required: [x, y, width, height]
+
+    Embedding:
+      type: object
+      properties:
+        values:
+          type: array
+          items:
+            type: number
+        dimension:
+          type: integer
+        model:
+          type: string
+
+    ImageUrls:
+      type: object
+      properties:
+        thumbnail:
+          type: string
+          format: uri
+        medium:
+          type: string
+          format: uri
+        full:
+          type: string
+          format: uri
+
+    ObjectDetection:
+      type: object
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        bbox:
+          $ref: '#/components/schemas/BoundingBox'
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        embedding:
+          $ref: '#/components/schemas/Embedding'
+        attributes:
+          type: object
+          additionalProperties: true
+
+    SpatialRelationType:
+      type: string
+      enum:
+        - LEFT_OF
+        - RIGHT_OF
+        - ABOVE
+        - BELOW
+        - CONTAINS
+        - CONTAINED_BY
+        - OVERLAPS
+        - ADJACENT_TO
+        - CONNECTED_TO
+        - PART_OF
+        - USES
+        - DISPLAYS
+        - ANNOTATES
+
+    SpatialRelationship:
+      type: object
+      properties:
+        subject_id:
+          type: string
+        relation:
+          $ref: '#/components/schemas/SpatialRelationType'
+        object_id:
+          type: string
+        distance:
+          type: number
+        confidence:
+          type: number
+
+    SceneGraph:
+      type: object
+      properties:
+        id:
+          type: string
+        memory_id:
+          type: string
+        objects:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObjectDetection'
+        relationships:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpatialRelationship'
+        description:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    SaliencyRegion:
+      type: object
+      properties:
+        bbox:
+          $ref: '#/components/schemas/BoundingBox'
+        score:
+          type: number
+        label:
+          type: string
+
+    AttentionMap:
+      type: object
+      properties:
+        id:
+          type: string
+        memory_id:
+          type: string
+        model:
+          type: string
+        heatmap_url:
+          type: string
+          format: uri
+        attention_embedding:
+          $ref: '#/components/schemas/Embedding'
+        saliency_regions:
+          type: array
+          items:
+            $ref: '#/components/schemas/SaliencyRegion'
+        task_context:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    VisualMemory:
+      type: object
+      properties:
+        id:
+          type: string
+        user_id:
+          type: string
+        tenant_id:
+          type: string
+        content:
+          type: string
+        scene_embedding:
+          $ref: '#/components/schemas/Embedding'
+        text_embedding:
+          $ref: '#/components/schemas/Embedding'
+        objects:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObjectDetection'
+        scene_graph:
+          $ref: '#/components/schemas/SceneGraph'
+        attention_map:
+          $ref: '#/components/schemas/AttentionMap'
+        image_urls:
+          $ref: '#/components/schemas/ImageUrls'
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    VideoKeyframe:
+      type: object
+      properties:
+        frame_number:
+          type: integer
+        timestamp_ms:
+          type: integer
+        frame_url:
+          type: string
+          format: uri
+        thumbnail_url:
+          type: string
+          format: uri
+        is_scene_change:
+          type: boolean
+        scene_change_score:
+          type: number
+        scene_graph:
+          $ref: '#/components/schemas/SceneGraph'
+
+    VideoMemory:
+      type: object
+      properties:
+        id:
+          type: string
+        memory_id:
+          type: string
+        user_id:
+          type: string
+        duration_ms:
+          type: integer
+        fps:
+          type: number
+        width:
+          type: integer
+        height:
+          type: integer
+        keyframes:
+          type: array
+          items:
+            $ref: '#/components/schemas/VideoKeyframe'
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+
+    # Request/Response Schemas
+    StoreMemoryRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+        tenant_id:
+          type: string
+          default: default
+        image_base64:
+          type: string
+          description: Base64 encoded image
+        image_url:
+          type: string
+          format: uri
+        content:
+          type: string
+          description: Text description
+        extract_scene_graph:
+          type: boolean
+          default: true
+        store_multi_resolution:
+          type: boolean
+          default: true
+        attention_data:
+          type: string
+          description: Base64 encoded attention weights
+        attention_model:
+          type: string
+          description: VLM model name
+        metadata:
+          type: object
+          additionalProperties: true
+
+    StoreMemoryMultipart:
+      type: object
+      required: [user_id, image]
+      properties:
+        user_id:
+          type: string
+        image:
+          type: string
+          format: binary
+        content:
+          type: string
+        extract_scene_graph:
+          type: boolean
+          default: true
+        metadata:
+          type: string
+          description: JSON string
+
+    QueryRequest:
+      type: object
+      required: [user_id, text]
+      properties:
+        user_id:
+          type: string
+        text:
+          type: string
+        top_k:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 10
+        min_similarity:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0
+        include_scene_graph:
+          type: boolean
+          default: false
+        include_attention:
+          type: boolean
+          default: false
+        metadata_filter:
+          type: object
+          additionalProperties: true
+
+    SimilarityRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+        reference_image_base64:
+          type: string
+        reference_image_url:
+          type: string
+          format: uri
+        top_k:
+          type: integer
+          default: 10
+        min_similarity:
+          type: number
+          default: 0.5
+
+    SimilarityMultipart:
+      type: object
+      required: [user_id, reference_image]
+      properties:
+        user_id:
+          type: string
+        reference_image:
+          type: string
+          format: binary
+        top_k:
+          type: integer
+          default: 10
+
+    SpatialConstraint:
+      type: object
+      required: [subject, relation, object]
+      properties:
+        subject:
+          type: string
+          description: Object label or ID
+        relation:
+          $ref: '#/components/schemas/SpatialRelationType'
+        object:
+          type: string
+          description: Target object label or ID
+        attributes:
+          type: object
+          additionalProperties: true
+
+    SpatialQueryRequest:
+      type: object
+      required: [user_id, constraints]
+      properties:
+        user_id:
+          type: string
+        constraints:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpatialConstraint'
+          minItems: 1
+        text_query:
+          type: string
+        top_k:
+          type: integer
+          default: 10
+
+    HybridQueryRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+        text_query:
+          type: string
+        reference_image_base64:
+          type: string
+        spatial_constraints:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpatialConstraint'
+        top_k:
+          type: integer
+          default: 20
+        vector_weight:
+          type: number
+          minimum: 0
+          maximum: 1
+          default: 0.6
+        include_scene_graph:
+          type: boolean
+          default: false
+
+    QueryResult:
+      type: object
+      properties:
+        memory:
+          $ref: '#/components/schemas/VisualMemory'
+        similarity:
+          type: number
+
+    QueryResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/QueryResult'
+        query_time_ms:
+          type: integer
+
+    MemoryListResponse:
+      type: object
+      properties:
+        memories:
+          type: array
+          items:
+            $ref: '#/components/schemas/VisualMemory'
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    # Scene Graph
+    GenerateSceneGraphRequest:
+      type: object
+      properties:
+        image_base64:
+          type: string
+        image_url:
+          type: string
+        detect_interactions:
+          type: boolean
+          default: true
+        confidence_threshold:
+          type: number
+          default: 0.5
+
+    SceneGraphQueryRequest:
+      type: object
+      required: [user_id, constraints]
+      properties:
+        user_id:
+          type: string
+        constraints:
+          type: array
+          items:
+            $ref: '#/components/schemas/SpatialConstraint'
+        top_k:
+          type: integer
+          default: 10
+
+    SceneGraphQueryResponse:
+      type: object
+      properties:
+        scene_graphs:
+          type: array
+          items:
+            $ref: '#/components/schemas/SceneGraph'
+        query_time_ms:
+          type: integer
+
+    # Attention
+    CaptureAttentionRequest:
+      type: object
+      required: [memory_id, model, attention_data]
+      properties:
+        memory_id:
+          type: string
+        model:
+          type: string
+          description: VLM model (gpt-4o, claude-3-opus, gemini-pro-vision)
+        attention_data:
+          type: string
+          description: Base64 encoded attention weights
+        original_image_base64:
+          type: string
+        task_context:
+          type: string
+        layer_weights:
+          type: array
+          items:
+            type: number
+
+    AttentionQueryRequest:
+      type: object
+      required: [attention_embedding]
+      properties:
+        attention_embedding:
+          type: array
+          items:
+            type: number
+        model_filter:
+          type: string
+        top_k:
+          type: integer
+          default: 10
+
+    AttentionQueryResponse:
+      type: object
+      properties:
+        attention_maps:
+          type: array
+          items:
+            $ref: '#/components/schemas/AttentionMap'
+        query_time_ms:
+          type: integer
+
+    # Video
+    StoreVideoRequest:
+      type: object
+      required: [user_id]
+      properties:
+        user_id:
+          type: string
+        tenant_id:
+          type: string
+        video:
+          type: string
+          format: binary
+        video_url:
+          type: string
+          format: uri
+        content:
+          type: string
+        extract_keyframes:
+          type: boolean
+          default: true
+        generate_scene_graphs:
+          type: boolean
+          default: true
+        track_objects:
+          type: boolean
+          default: false
+        keyframe_interval_sec:
+          type: number
+          default: 2.0
+        metadata:
+          type: object
+
+    VideoProcessingResponse:
+      type: object
+      properties:
+        video_id:
+          type: string
+        status:
+          type: string
+          enum: [processing, complete, failed]
+        progress:
+          type: number
+        estimated_completion_ms:
+          type: integer
+
+    FindMomentsRequest:
+      type: object
+      required: [user_id, query]
+      properties:
+        user_id:
+          type: string
+        query:
+          type: string
+        top_k:
+          type: integer
+          default: 10
+
+    VideoMoment:
+      type: object
+      properties:
+        video_id:
+          type: string
+        frame_number:
+          type: integer
+        timestamp_ms:
+          type: integer
+        frame_url:
+          type: string
+        score:
+          type: number
+        context:
+          type: string
+
+    FindMomentsResponse:
+      type: object
+      properties:
+        moments:
+          type: array
+          items:
+            $ref: '#/components/schemas/VideoMoment'
+        query_time_ms:
+          type: integer
+
+    # Embedding
+    EmbedImageRequest:
+      type: object
+      properties:
+        image_base64:
+          type: string
+        image_url:
+          type: string
+        include_objects:
+          type: boolean
+          default: false
+
+    EmbedImageResponse:
+      type: object
+      properties:
+        scene_embedding:
+          $ref: '#/components/schemas/Embedding'
+        objects:
+          type: array
+          items:
+            $ref: '#/components/schemas/ObjectDetection'
+        processing_time_ms:
+          type: integer
+
+    EmbedTextRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+
+    EmbedTextResponse:
+      type: object
+      properties:
+        embedding:
+          $ref: '#/components/schemas/Embedding'
+        processing_time_ms:
+          type: integer
+
+    EmbedBatchRequest:
+      type: object
+      properties:
+        images:
+          type: array
+          items:
+            type: object
+            properties:
+              image_base64:
+                type: string
+              image_url:
+                type: string
+        texts:
+          type: array
+          items:
+            type: string
+
+    EmbedBatchResponse:
+      type: object
+      properties:
+        image_embeddings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Embedding'
+        text_embeddings:
+          type: array
+          items:
+            $ref: '#/components/schemas/Embedding'
+        processing_time_ms:
+          type: integer
+
+    # Error
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+    RateLimited:
+      description: Rate limited
+      headers:
+        X-RateLimit-Limit:
+          schema:
+            type: integer
+        X-RateLimit-Remaining:
+          schema:
+            type: integer
+        X-RateLimit-Reset:
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'

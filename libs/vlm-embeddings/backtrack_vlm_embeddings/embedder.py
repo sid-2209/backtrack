@@ -96,13 +96,13 @@ class MultimodalEmbedder:
         if self._visual_encoder is None:
             if self.config.primary_model == "siglip":
                 self._visual_encoder = SigLIPEncoder(
-                    model_name=self.config.siglip_model_name,
+                    model_name=self.config.siglip_model,
                     device=self.config.device,
                     use_fp16=self.config.use_fp16,
                 )
             else:
                 self._visual_encoder = CLIPEncoder(
-                    model_name=self.config.clip_model_name,
+                    model_name=self.config.clip_model,
                     pretrained=self.config.clip_pretrained,
                     device=self.config.device,
                     use_fp16=self.config.use_fp16,
@@ -147,7 +147,7 @@ class MultimodalEmbedder:
             boxes = result.boxes
             for i in range(len(boxes)):
                 conf = float(boxes.conf[i])
-                if conf < self.config.min_object_confidence:
+                if conf < self.config.object_confidence_threshold:
                     continue
                 
                 box = boxes.xyxy[i].cpu().numpy()
@@ -231,9 +231,9 @@ class MultimodalEmbedder:
             model_versions={
                 "visual": self.config.primary_model,
                 "model_name": (
-                    self.config.siglip_model_name 
+                    self.config.siglip_model 
                     if self.config.primary_model == "siglip" 
-                    else self.config.clip_model_name
+                    else self.config.clip_model
                 ),
                 "scene_encoder": "backtrack-scene-v1" if self.config.use_scene_encoder else None,
             }

@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     scene_graph_service_url: str = "http://localhost:8002"
     ingestion_service_url: str = "http://localhost:8003"
     query_service_url: str = "http://localhost:8004"
+    attention_service_url: str = "http://localhost:8005"
+    lifecycle_service_url: str = "http://localhost:8006"
+    video_service_url: str = "http://localhost:8007"
     
     # Auth
     jwt_secret_key: str = "dev-secret-key"
@@ -384,6 +387,285 @@ async def get_scene_graph(
         if e.response.status_code == 404:
             raise HTTPException(status_code=404, detail="Scene graph not found")
         raise
+
+
+# ============= Attention API =============
+
+class CaptureAttentionRequest(BaseModel):
+    """Attention capture request."""
+    memory_id: str
+    model: str
+    attention_data: str  # Base64 encoded
+    image_base64: Optional[str] = None
+    task_context: Optional[str] = None
+
+
+class AttentionQueryRequest(BaseModel):
+    """Attention similarity query."""
+    attention_embedding: list[float]
+    top_k: int = Field(default=10, ge=1, le=100)
+    model_filter: Optional[str] = None
+
+
+@app.post("/v1/attention/capture")
+async def capture_attention(
+    request: CaptureAttentionRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Capture VLM attention pattern.
+    
+    Stores attention heatmap and generates searchable embedding.
+    """
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.attention_service_url}/v1/attention/capture",
+            json=request.model_dump(),
+        )
+        resp.raise_for_status()
+        API_REQUESTS.labels(endpoint="attention_capture", status="success").inc()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        API_REQUESTS.labels(endpoint="attention_capture", status="error").inc()
+        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v1/attention/query")
+async def query_attention(
+    request: AttentionQueryRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Find memories with similar attention patterns."""
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.attention_service_url}/v1/attention/query",
+            json=request.model_dump(),
+        )
+        resp.raise_for_status()
+        API_REQUESTS.labels(endpoint="attention_query", status="success").inc()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/v1/attention/{attention_id}")
+async def get_attention(
+    attention_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    """Get attention map details."""
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.attention_service_url}/v1/attention/{attention_id}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Attention map not found")
+        raise
+
+
+# ============= Video API =============
+
+@app.post("/v1/videos/process")
+async def process_video(
+    file: UploadFile = File(...),
+    user_id: str = Form(...),
+    content: Optional[str] = Form(None),
+    extract_keyframes: bool = Form(True),
+    keyframe_interval_sec: float = Form(2.0),
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Process video for memory storage.
+    
+    Extracts keyframes, detects scenes, tracks objects.
+    """
+    client = await get_client()
+    
+    try:
+        files = {"file": (file.filename, await file.read(), file.content_type)}
+        data = {
+            "user_id": user_id,
+            "content": content or "",
+            "extract_keyframes": str(extract_keyframes).lower(),
+            "keyframe_interval_sec": str(keyframe_interval_sec),
+        }
+        
+        resp = await client.post(
+            f"{settings.video_service_url}/v1/videos/process",
+            files=files,
+            data=data,
+        )
+        resp.raise_for_status()
+        API_REQUESTS.labels(endpoint="video_process", status="success").inc()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        API_REQUESTS.labels(endpoint="video_process", status="error").inc()
+        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class VideoQueryRequest(BaseModel):
+    """Video query request."""
+    user_id: str
+    query: str
+    video_id: Optional[str] = None
+    top_k: int = Field(default=10, ge=1, le=100)
+
+
+@app.post("/v1/videos/query")
+async def query_video(
+    request: VideoQueryRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Find moments in videos matching query."""
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.video_service_url}/v1/videos/query",
+            json=request.model_dump(),
+        )
+        resp.raise_for_status()
+        API_REQUESTS.labels(endpoint="video_query", status="success").inc()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/v1/videos/{video_id}")
+async def get_video(
+    video_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    """Get video details with keyframes."""
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.video_service_url}/v1/videos/{video_id}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Video not found")
+        raise
+
+
+@app.get("/v1/videos/{video_id}/timeline")
+async def get_video_timeline(
+    video_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    """Get video timeline with scene changes."""
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.video_service_url}/v1/videos/{video_id}/timeline"
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============= Lifecycle API =============
+
+@app.get("/v1/lifecycle/status/{memory_id}")
+async def get_lifecycle_status(
+    memory_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    """Get memory lifecycle status (retention, tier, importance)."""
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.lifecycle_service_url}/v1/lifecycle/status/{memory_id}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        raise
+
+
+@app.post("/v1/lifecycle/access/{memory_id}")
+async def record_memory_access(
+    memory_id: str,
+    api_key: str = Depends(verify_api_key),
+):
+    """Record memory access to update retention scores."""
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.lifecycle_service_url}/v1/lifecycle/access/{memory_id}"
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ComplianceRequest(BaseModel):
+    """Compliance operation request."""
+    user_id: str
+    regulation: str = "gdpr"
+    operation: str = "delete"
+
+
+@app.post("/v1/compliance/deletion-request")
+async def request_deletion(
+    request: ComplianceRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Submit GDPR/CCPA deletion request."""
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.lifecycle_service_url}/v1/compliance/deletion-request",
+            json=request.model_dump(),
+        )
+        resp.raise_for_status()
+        API_REQUESTS.labels(endpoint="compliance_delete", status="success").inc()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/v1/compliance/export")
+async def export_user_data(
+    request: ComplianceRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Export all user data (GDPR Article 20)."""
+    client = await get_client()
+    
+    try:
+        resp = await client.post(
+            f"{settings.lifecycle_service_url}/v1/compliance/export",
+            json=request.model_dump(),
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: backtrack
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secrets.yaml
+  - rbac.yaml
+  - postgres.yaml
+  - redis.yaml
+  - api-gateway.yaml
+  - embedding-service.yaml
+  - visual-ingestion.yaml
+  - query-service.yaml
+  - ingress.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: backtrack
+  app.kubernetes.io/managed-by: kustomize
+
+images:
+  - name: backtrack/api-gateway
+    newTag: latest
+  - name: backtrack/embedding-service
+    newTag: latest
+  - name: backtrack/visual-ingestion
+    newTag: latest
+  - name: backtrack/query-service
+    newTag: latest

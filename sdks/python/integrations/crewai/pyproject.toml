@@ -1,0 +1,21 @@
+[project]
+name = "crewai-backtrack"
+version = "0.1.0"
+description = "CrewAI integration for Backtrack VLM Memory"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "backtrack>=0.1.0",
+    "crewai>=0.28.0",
+    "pydantic>=2.5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.23.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

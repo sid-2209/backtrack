@@ -1,0 +1,14 @@
+[project]
+name = "backtrack-common"
+version = "0.1.0"
+description = "Common utilities for Backtrack services"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.5.0",
+    "pyjwt>=2.8.0",
+    "fastapi>=0.109.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

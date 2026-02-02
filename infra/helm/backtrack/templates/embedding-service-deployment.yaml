@@ -1,0 +1,109 @@
+{{- if .Values.embeddingService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "backtrack.fullname" . }}-embedding-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: embedding-service
+spec:
+  replicas: {{ .Values.embeddingService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: embedding-service
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: "/metrics"
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: embedding-service
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      containers:
+        - name: embedding-service
+          image: "{{ .Values.embeddingService.image.repository }}:{{ .Values.embeddingService.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.embeddingService.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: SERVICE_NAME
+              value: "embedding-service"
+            - name: LOG_LEVEL
+              value: {{ .Values.global.logLevel | quote }}
+            - name: MODEL_NAME
+              value: {{ .Values.embeddingService.config.modelName | quote }}
+            - name: EMBEDDING_DIMENSION
+              value: {{ .Values.embeddingService.config.embeddingDimension | quote }}
+            - name: BATCH_SIZE
+              value: {{ .Values.embeddingService.config.batchSize | quote }}
+            - name: MODEL_CACHE_DIR
+              value: "/models"
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: redis-url
+          {{- if .Values.embeddingService.resources.limits }}
+          {{- if .Values.embeddingService.resources.limits.gpu }}
+          resources:
+            limits:
+              nvidia.com/gpu: {{ .Values.embeddingService.resources.limits.gpu }}
+              memory: {{ .Values.embeddingService.resources.limits.memory }}
+              cpu: {{ .Values.embeddingService.resources.limits.cpu }}
+            requests:
+              nvidia.com/gpu: {{ .Values.embeddingService.resources.requests.gpu | default .Values.embeddingService.resources.limits.gpu }}
+              memory: {{ .Values.embeddingService.resources.requests.memory }}
+              cpu: {{ .Values.embeddingService.resources.requests.cpu }}
+          {{- else }}
+          resources:
+            {{- toYaml .Values.embeddingService.resources | nindent 12 }}
+          {{- end }}
+          {{- end }}
+          volumeMounts:
+            - name: model-cache
+              mountPath: /models
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+      volumes:
+        - name: model-cache
+          {{- if .Values.embeddingService.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "backtrack.fullname" . }}-embedding-models
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.embeddingService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.embeddingService.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.embeddingService.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

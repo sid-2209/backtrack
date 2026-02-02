@@ -1,0 +1,181 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: backtrack
+
+resources:
+  - ../../base
+  - hpa.yaml
+  - pdb.yaml
+  - network-policy.yaml
+
+namePrefix: prod-
+
+commonLabels:
+  environment: production
+
+commonAnnotations:
+  backtrack.ai/tier: production
+  backtrack.ai/sla: "99.99"
+
+# Production replicas (high availability)
+replicas:
+  - name: api-gateway
+    count: 3
+  - name: embedding-service
+    count: 3
+  - name: visual-ingestion
+    count: 3
+  - name: query-service
+    count: 3
+  - name: scene-graph-service
+    count: 2
+  - name: attention-service
+    count: 2
+  - name: video-service
+    count: 2
+  - name: lifecycle-manager
+    count: 2
+
+patches:
+  # Production resources
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "1Gi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: "500m"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: "2Gi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "2000m"
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: DoNotSchedule
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/part-of: backtrack
+
+  # Embedding service with GPU
+  - target:
+      kind: Deployment
+      name: embedding-service
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits
+        value:
+          memory: "8Gi"
+          cpu: "4000m"
+          nvidia.com/gpu: "1"
+      - op: add
+        path: /spec/template/spec/nodeSelector
+        value:
+          node.kubernetes.io/instance-type: g5.xlarge
+      - op: add
+        path: /spec/template/spec/tolerations
+        value:
+          - key: "nvidia.com/gpu"
+            operator: "Exists"
+            effect: "NoSchedule"
+
+  # PostgreSQL production (use managed RDS in production, this is for reference)
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "4Gi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: "2000m"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "100Gi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/storageClassName
+        value: "gp3"
+
+  # Redis production cluster
+  - target:
+      kind: StatefulSet
+      name: redis
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "2Gi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "20Gi"
+
+  # Ingress with production annotations
+  - target:
+      kind: Ingress
+      name: backtrack-ingress
+    patch: |-
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1rate-limit
+        value: "100"
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1rate-limit-window
+        value: "1m"
+      - op: add
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1limit-connections
+        value: "50"
+      - op: replace
+        path: /spec/rules/0/host
+        value: api.backtrack.ai
+      - op: add
+        path: /spec/tls
+        value:
+          - hosts:
+              - api.backtrack.ai
+            secretName: backtrack-tls
+
+configMapGenerator:
+  - name: backtrack-config
+    behavior: merge
+    literals:
+      - LOG_LEVEL=warn
+      - ENVIRONMENT=production
+      - ENABLE_DEBUG_ENDPOINTS=false
+      - METRICS_ENABLED=true
+      - TRACING_ENABLED=true
+      - TRACING_SAMPLE_RATE=0.01
+      - RATE_LIMITING_ENABLED=true
+      - DEFAULT_RATE_LIMIT=1000
+
+# Production secrets managed externally
+# Use AWS Secrets Manager, HashiCorp Vault, or sealed-secrets
+
+images:
+  - name: backtrack/api-gateway
+    newTag: v1.0.0
+  - name: backtrack/embedding-service
+    newTag: v1.0.0
+  - name: backtrack/visual-ingestion
+    newTag: v1.0.0
+  - name: backtrack/query-service
+    newTag: v1.0.0
+  - name: backtrack/scene-graph-service
+    newTag: v1.0.0
+  - name: backtrack/attention-service
+    newTag: v1.0.0
+  - name: backtrack/video-service
+    newTag: v1.0.0
+  - name: backtrack/lifecycle-manager
+    newTag: v1.0.0

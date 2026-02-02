@@ -1,0 +1,141 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: backtrack-staging
+
+resources:
+  - ../../base
+
+namePrefix: staging-
+
+commonLabels:
+  environment: staging
+
+# Staging replicas (moderate)
+replicas:
+  - name: api-gateway
+    count: 2
+  - name: embedding-service
+    count: 2
+  - name: visual-ingestion
+    count: 2
+  - name: query-service
+    count: 2
+  - name: scene-graph-service
+    count: 1
+  - name: attention-service
+    count: 1
+  - name: video-service
+    count: 1
+  - name: lifecycle-manager
+    count: 1
+
+patches:
+  # Moderate resources for staging
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "512Mi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: "250m"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: "1Gi"
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "1000m"
+
+  # PostgreSQL staging
+  - target:
+      kind: StatefulSet
+      name: postgres
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "1Gi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "20Gi"
+
+  # Redis staging
+  - target:
+      kind: StatefulSet
+      name: redis
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: "512Mi"
+      - op: replace
+        path: /spec/volumeClaimTemplates/0/spec/resources/requests/storage
+        value: "5Gi"
+
+  # Enable HPA for staging
+  - patch: |-
+      apiVersion: autoscaling/v2
+      kind: HorizontalPodAutoscaler
+      metadata:
+        name: api-gateway-hpa
+        namespace: backtrack-staging
+      spec:
+        scaleTargetRef:
+          apiVersion: apps/v1
+          kind: Deployment
+          name: staging-api-gateway
+        minReplicas: 2
+        maxReplicas: 5
+        metrics:
+          - type: Resource
+            resource:
+              name: cpu
+              target:
+                type: Utilization
+                averageUtilization: 70
+          - type: Resource
+            resource:
+              name: memory
+              target:
+                type: Utilization
+                averageUtilization: 80
+
+configMapGenerator:
+  - name: backtrack-config
+    behavior: merge
+    literals:
+      - LOG_LEVEL=info
+      - ENVIRONMENT=staging
+      - ENABLE_DEBUG_ENDPOINTS=false
+      - METRICS_ENABLED=true
+      - TRACING_ENABLED=true
+      - TRACING_SAMPLE_RATE=0.1
+
+secretGenerator:
+  - name: backtrack-secrets
+    behavior: merge
+    options:
+      disableNameSuffixHash: true
+    # Secrets from external source in staging
+    # Use sealed-secrets or external-secrets operator
+
+images:
+  - name: backtrack/api-gateway
+    newTag: staging
+  - name: backtrack/embedding-service
+    newTag: staging
+  - name: backtrack/visual-ingestion
+    newTag: staging
+  - name: backtrack/query-service
+    newTag: staging
+  - name: backtrack/scene-graph-service
+    newTag: staging
+  - name: backtrack/attention-service
+    newTag: staging
+  - name: backtrack/video-service
+    newTag: staging
+  - name: backtrack/lifecycle-manager
+    newTag: staging

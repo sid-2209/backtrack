@@ -179,6 +179,94 @@ services:
     networks:
       - backtrack
 
+  attention-service:
+    build:
+      context: ../../
+      dockerfile: apps/attention-service/Dockerfile
+    container_name: backtrack-attention
+    environment:
+      ATTENTION_DATABASE_URL: postgresql+asyncpg://backtrack:${DB_PASSWORD:-backtrack_dev}@postgres:5432/backtrack
+      ATTENTION_REDIS_URL: redis://redis:6379/1
+      ATTENTION_MINIO_ENDPOINT: minio:9000
+      ATTENTION_MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-backtrack}
+      ATTENTION_MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-backtrack_dev}
+    ports:
+      - "8005:8005"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8005/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  video-service:
+    build:
+      context: ../../
+      dockerfile: apps/video-service/Dockerfile
+    container_name: backtrack-video
+    environment:
+      VIDEO_DATABASE_URL: postgresql+asyncpg://backtrack:${DB_PASSWORD:-backtrack_dev}@postgres:5432/backtrack
+      VIDEO_REDIS_URL: redis://redis:6379/2
+      VIDEO_MINIO_ENDPOINT: minio:9000
+      VIDEO_MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-backtrack}
+      VIDEO_MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-backtrack_dev}
+      VIDEO_EMBEDDING_SERVICE_URL: http://embedding-service:8001
+    ports:
+      - "8007:8007"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      embedding-service:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8007/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
+  lifecycle-manager:
+    build:
+      context: ../../
+      dockerfile: apps/lifecycle-manager/Dockerfile
+    container_name: backtrack-lifecycle
+    environment:
+      DATABASE_URL: postgresql+asyncpg://backtrack:${DB_PASSWORD:-backtrack_dev}@postgres:5432/backtrack
+      REDIS_URL: redis://redis:6379/3
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-backtrack}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-backtrack_dev}
+      MINIO_ARCHIVE_BUCKET: backtrack-archive
+    ports:
+      - "8006:8006"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8006/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - backtrack
+
   api-gateway:
     build:
       context: ../../
@@ -189,6 +277,9 @@ services:
       BACKTRACK_SCENE_GRAPH_SERVICE_URL: http://scene-graph-service:8002
       BACKTRACK_INGESTION_SERVICE_URL: http://visual-ingestion:8003
       BACKTRACK_QUERY_SERVICE_URL: http://query-service:8004
+      BACKTRACK_ATTENTION_SERVICE_URL: http://attention-service:8005
+      BACKTRACK_LIFECYCLE_SERVICE_URL: http://lifecycle-manager:8006
+      BACKTRACK_VIDEO_SERVICE_URL: http://video-service:8007
     ports:
       - "8000:8000"
     depends_on:
@@ -196,6 +287,9 @@ services:
       - scene-graph-service
       - visual-ingestion
       - query-service
+      - attention-service
+      - video-service
+      - lifecycle-manager
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
       interval: 30s

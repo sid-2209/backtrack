@@ -1,0 +1,89 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: api-gateway-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: api-gateway
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: embedding-service-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: embedding-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: query-service-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: query-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: visual-ingestion-pdb
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: visual-ingestion
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: scene-graph-service-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: scene-graph-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: attention-service-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: attention-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: video-service-pdb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: video-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: postgres-pdb
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: postgres
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis-pdb
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: redis

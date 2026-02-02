@@ -1,0 +1,77 @@
+{{- if .Values.sceneGraphService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "backtrack.fullname" . }}-scene-graph-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: scene-graph-service
+spec:
+  replicas: {{ .Values.sceneGraphService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: scene-graph-service
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: scene-graph-service
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      containers:
+        - name: scene-graph-service
+          image: "{{ .Values.sceneGraphService.image.repository }}:{{ .Values.sceneGraphService.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.sceneGraphService.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: SERVICE_NAME
+              value: "scene-graph-service"
+            - name: LOG_LEVEL
+              value: {{ .Values.global.logLevel | quote }}
+            - name: NEO4J_URI
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: neo4j-uri
+            - name: NEO4J_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: neo4j-user
+            - name: NEO4J_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: neo4j-password
+            - name: EMBEDDING_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-embedding-service:8000"
+          resources:
+            {{- toYaml .Values.sceneGraphService.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      {{- with .Values.sceneGraphService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

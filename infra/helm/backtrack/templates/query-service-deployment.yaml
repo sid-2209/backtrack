@@ -1,0 +1,80 @@
+{{- if .Values.queryService.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "backtrack.fullname" . }}-query-service
+  labels:
+    {{- include "backtrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: query-service
+spec:
+  replicas: {{ .Values.queryService.replicas }}
+  selector:
+    matchLabels:
+      {{- include "backtrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: query-service
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+      labels:
+        {{- include "backtrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: query-service
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "backtrack.serviceAccountName" . }}
+      containers:
+        - name: query-service
+          image: "{{ .Values.queryService.image.repository }}:{{ .Values.queryService.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.queryService.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: SERVICE_NAME
+              value: "query-service"
+            - name: LOG_LEVEL
+              value: {{ .Values.global.logLevel | quote }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "backtrack.fullname" . }}-secrets
+                  key: redis-url
+            - name: EMBEDDING_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-embedding-service:8000"
+            - name: SCENE_GRAPH_SERVICE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-scene-graph-service:8000"
+            - name: VECTOR_ENGINE_URL
+              value: "http://{{ include "backtrack.fullname" . }}-vector-engine:8082"
+            - name: TOP_K
+              value: {{ .Values.queryService.config.topK | quote }}
+            - name: MIN_SIMILARITY
+              value: {{ .Values.queryService.config.minSimilarity | quote }}
+          resources:
+            {{- toYaml .Values.queryService.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      {{- with .Values.queryService.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

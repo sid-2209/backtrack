@@ -1,0 +1,508 @@
+"""
+Backtrack gRPC Service Definitions
+
+High-performance gRPC APIs for VLM memory operations.
+"""
+
+syntax = "proto3";
+
+package backtrack.v1;
+
+option go_package = "github.com/backtrack-ai/backtrack/gen/go/backtrack/v1";
+option java_package = "ai.backtrack.v1";
+option java_multiple_files = true;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+
+// =============================================================================
+// Visual Memory Service
+// =============================================================================
+
+service VisualMemoryService {
+  // Store a visual memory with optional scene graph extraction
+  rpc Store(StoreVisualMemoryRequest) returns (StoreVisualMemoryResponse);
+  
+  // Store multiple visual memories in batch
+  rpc StoreBatch(StoreBatchRequest) returns (StoreBatchResponse);
+  
+  // Query visual memories by text
+  rpc Query(QueryVisualMemoryRequest) returns (QueryVisualMemoryResponse);
+  
+  // Query by visual similarity
+  rpc FindSimilar(FindSimilarRequest) returns (FindSimilarResponse);
+  
+  // Spatial query using scene graphs
+  rpc SpatialQuery(SpatialQueryRequest) returns (SpatialQueryResponse);
+  
+  // Get memory by ID
+  rpc Get(GetMemoryRequest) returns (GetMemoryResponse);
+  
+  // Delete memory
+  rpc Delete(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+  
+  // Stream memories for export/backup
+  rpc StreamMemories(StreamMemoriesRequest) returns (stream VisualMemory);
+}
+
+// =============================================================================
+// Scene Graph Service
+// =============================================================================
+
+service SceneGraphService {
+  // Generate scene graph from image
+  rpc Generate(GenerateSceneGraphRequest) returns (GenerateSceneGraphResponse);
+  
+  // Query scene graphs
+  rpc Query(QuerySceneGraphRequest) returns (QuerySceneGraphResponse);
+  
+  // Get scene graph by memory ID
+  rpc Get(GetSceneGraphRequest) returns (GetSceneGraphResponse);
+  
+  // Traverse scene graph relationships
+  rpc Traverse(TraverseRequest) returns (TraverseResponse);
+}
+
+// =============================================================================
+// Attention Service
+// =============================================================================
+
+service AttentionService {
+  // Capture and store VLM attention heatmap
+  rpc Capture(CaptureAttentionRequest) returns (CaptureAttentionResponse);
+  
+  // Query by attention patterns
+  rpc QueryByAttention(QueryByAttentionRequest) returns (QueryByAttentionResponse);
+  
+  // Get attention map for memory
+  rpc Get(GetAttentionRequest) returns (GetAttentionResponse);
+}
+
+// =============================================================================
+// Video Memory Service
+// =============================================================================
+
+service VideoMemoryService {
+  // Process and store video memory
+  rpc Store(StoreVideoRequest) returns (StoreVideoResponse);
+  
+  // Query video moments
+  rpc FindMoments(FindMomentsRequest) returns (FindMomentsResponse);
+  
+  // Get video memory with keyframes
+  rpc Get(GetVideoMemoryRequest) returns (GetVideoMemoryResponse);
+  
+  // Stream video processing progress
+  rpc StreamProcessing(StoreVideoRequest) returns (stream VideoProcessingUpdate);
+}
+
+// =============================================================================
+// Embedding Service
+// =============================================================================
+
+service EmbeddingService {
+  // Generate embeddings for image
+  rpc EmbedImage(EmbedImageRequest) returns (EmbedImageResponse);
+  
+  // Generate embeddings for text
+  rpc EmbedText(EmbedTextRequest) returns (EmbedTextResponse);
+  
+  // Generate embeddings for batch
+  rpc EmbedBatch(EmbedBatchRequest) returns (EmbedBatchResponse);
+}
+
+// =============================================================================
+// Common Messages
+// =============================================================================
+
+message VisualContent {
+  oneof content {
+    bytes image_bytes = 1;
+    string image_url = 2;
+    string base64_data = 3;
+  }
+  string mime_type = 4;
+}
+
+message BoundingBox {
+  float x = 1;
+  float y = 2;
+  float width = 3;
+  float height = 4;
+}
+
+message Embedding {
+  repeated float values = 1;
+  int32 dimension = 2;
+  string model = 3;
+}
+
+message ObjectDetection {
+  string label = 1;
+  BoundingBox bbox = 2;
+  float confidence = 3;
+  Embedding embedding = 4;
+  google.protobuf.Struct attributes = 5;
+}
+
+message SpatialRelationship {
+  string subject_id = 1;
+  string relation = 2;  // LEFT_OF, RIGHT_OF, ABOVE, BELOW, CONTAINS, etc.
+  string object_id = 3;
+  float distance = 4;
+  float confidence = 5;
+}
+
+message SceneGraph {
+  string id = 1;
+  string memory_id = 2;
+  repeated ObjectDetection objects = 3;
+  repeated SpatialRelationship relationships = 4;
+  string description = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message AttentionMap {
+  string id = 1;
+  string memory_id = 2;
+  string model = 3;
+  bytes heatmap_bytes = 4;
+  Embedding attention_embedding = 5;
+  repeated SaliencyRegion saliency_regions = 6;
+  string task_context = 7;
+}
+
+message SaliencyRegion {
+  BoundingBox bbox = 1;
+  float score = 2;
+  string label = 3;
+}
+
+message VisualMemory {
+  string id = 1;
+  string user_id = 2;
+  string tenant_id = 3;
+  string content = 4;
+  Embedding scene_embedding = 5;
+  Embedding text_embedding = 6;
+  repeated ObjectDetection objects = 7;
+  SceneGraph scene_graph = 8;
+  AttentionMap attention_map = 9;
+  ImageUrls image_urls = 10;
+  google.protobuf.Struct metadata = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+message ImageUrls {
+  string thumbnail = 1;
+  string medium = 2;
+  string full = 3;
+}
+
+message VideoKeyframe {
+  int32 frame_number = 1;
+  int64 timestamp_ms = 2;
+  string frame_url = 3;
+  string thumbnail_url = 4;
+  bool is_scene_change = 5;
+  float scene_change_score = 6;
+  SceneGraph scene_graph = 7;
+}
+
+message VideoMemory {
+  string id = 1;
+  string memory_id = 2;
+  string user_id = 3;
+  int64 duration_ms = 4;
+  float fps = 5;
+  int32 width = 6;
+  int32 height = 7;
+  repeated VideoKeyframe keyframes = 8;
+  google.protobuf.Struct metadata = 9;
+  google.protobuf.Timestamp created_at = 10;
+}
+
+// =============================================================================
+// Request/Response Messages
+// =============================================================================
+
+// Visual Memory Store
+message StoreVisualMemoryRequest {
+  string user_id = 1;
+  string tenant_id = 2;
+  VisualContent visual_content = 3;
+  string content = 4;
+  bool extract_scene_graph = 5;
+  bool store_multi_resolution = 6;
+  bytes attention_data = 7;
+  string attention_model = 8;
+  google.protobuf.Struct metadata = 9;
+}
+
+message StoreVisualMemoryResponse {
+  VisualMemory memory = 1;
+  int64 processing_time_ms = 2;
+}
+
+message StoreBatchRequest {
+  repeated StoreVisualMemoryRequest items = 1;
+}
+
+message StoreBatchResponse {
+  repeated VisualMemory memories = 1;
+  int32 success_count = 2;
+  int32 failure_count = 3;
+  repeated string errors = 4;
+}
+
+// Visual Memory Query
+message QueryVisualMemoryRequest {
+  string user_id = 1;
+  string text = 2;
+  int32 top_k = 3;
+  float min_similarity = 4;
+  bool include_scene_graph = 5;
+  bool include_attention = 6;
+  google.protobuf.Struct metadata_filter = 7;
+}
+
+message QueryResult {
+  VisualMemory memory = 1;
+  float similarity = 2;
+}
+
+message QueryVisualMemoryResponse {
+  repeated QueryResult results = 1;
+  int64 query_time_ms = 2;
+}
+
+// Find Similar
+message FindSimilarRequest {
+  string user_id = 1;
+  VisualContent reference_image = 2;
+  int32 top_k = 3;
+  float min_similarity = 4;
+}
+
+message FindSimilarResponse {
+  repeated QueryResult results = 1;
+  int64 query_time_ms = 2;
+}
+
+// Spatial Query
+message SpatialConstraint {
+  string subject = 1;
+  string relation = 2;
+  string object = 3;
+  google.protobuf.Struct attributes = 4;
+}
+
+message SpatialQueryRequest {
+  string user_id = 1;
+  repeated SpatialConstraint constraints = 2;
+  string text_query = 3;
+  int32 top_k = 4;
+}
+
+message SpatialQueryResponse {
+  repeated QueryResult results = 1;
+  int64 query_time_ms = 2;
+}
+
+// Get Memory
+message GetMemoryRequest {
+  string memory_id = 1;
+  string user_id = 2;
+  bool include_scene_graph = 3;
+  bool include_attention = 4;
+}
+
+message GetMemoryResponse {
+  VisualMemory memory = 1;
+}
+
+// Delete Memory
+message DeleteMemoryRequest {
+  string memory_id = 1;
+  string user_id = 2;
+}
+
+message DeleteMemoryResponse {
+  bool success = 1;
+}
+
+// Stream Memories
+message StreamMemoriesRequest {
+  string user_id = 1;
+  google.protobuf.Timestamp since = 2;
+  int32 batch_size = 3;
+}
+
+// Scene Graph
+message GenerateSceneGraphRequest {
+  VisualContent visual_content = 1;
+  bool detect_interactions = 2;
+  float confidence_threshold = 3;
+}
+
+message GenerateSceneGraphResponse {
+  SceneGraph scene_graph = 1;
+  int64 processing_time_ms = 2;
+}
+
+message QuerySceneGraphRequest {
+  string user_id = 1;
+  repeated SpatialConstraint constraints = 2;
+  int32 top_k = 3;
+}
+
+message QuerySceneGraphResponse {
+  repeated SceneGraph scene_graphs = 1;
+  int64 query_time_ms = 2;
+}
+
+message GetSceneGraphRequest {
+  string memory_id = 1;
+}
+
+message GetSceneGraphResponse {
+  SceneGraph scene_graph = 1;
+}
+
+message TraverseRequest {
+  string start_object_id = 1;
+  repeated string relation_types = 2;
+  int32 max_depth = 3;
+}
+
+message TraverseResponse {
+  repeated ObjectDetection objects = 1;
+  repeated SpatialRelationship relationships = 2;
+}
+
+// Attention
+message CaptureAttentionRequest {
+  string memory_id = 1;
+  string model = 2;
+  bytes attention_data = 3;
+  VisualContent original_image = 4;
+  string task_context = 5;
+  repeated float layer_weights = 6;
+}
+
+message CaptureAttentionResponse {
+  AttentionMap attention_map = 1;
+  int64 processing_time_ms = 2;
+}
+
+message QueryByAttentionRequest {
+  Embedding attention_embedding = 1;
+  string model_filter = 2;
+  int32 top_k = 3;
+}
+
+message QueryByAttentionResponse {
+  repeated AttentionMap attention_maps = 1;
+  int64 query_time_ms = 2;
+}
+
+message GetAttentionRequest {
+  string memory_id = 1;
+}
+
+message GetAttentionResponse {
+  AttentionMap attention_map = 1;
+}
+
+// Video
+message StoreVideoRequest {
+  string user_id = 1;
+  string tenant_id = 2;
+  oneof video_content {
+    bytes video_bytes = 3;
+    string video_url = 4;
+  }
+  string content = 5;
+  bool extract_keyframes = 6;
+  bool generate_scene_graphs = 7;
+  bool track_objects = 8;
+  float keyframe_interval_sec = 9;
+  google.protobuf.Struct metadata = 10;
+}
+
+message StoreVideoResponse {
+  VideoMemory video_memory = 1;
+  int64 processing_time_ms = 2;
+}
+
+message VideoProcessingUpdate {
+  string video_id = 1;
+  string stage = 2;  // UPLOADING, EXTRACTING, EMBEDDING, GRAPHING, COMPLETE
+  float progress = 3;
+  string message = 4;
+}
+
+message FindMomentsRequest {
+  string user_id = 1;
+  string video_id = 2;
+  string query = 3;
+  int32 top_k = 4;
+}
+
+message VideoMoment {
+  string video_id = 1;
+  int32 frame_number = 2;
+  int64 timestamp_ms = 3;
+  string frame_url = 4;
+  float score = 5;
+  string context = 6;
+}
+
+message FindMomentsResponse {
+  repeated VideoMoment moments = 1;
+  int64 query_time_ms = 2;
+}
+
+message GetVideoMemoryRequest {
+  string video_id = 1;
+  string user_id = 2;
+  bool include_keyframes = 3;
+  bool include_scene_graphs = 4;
+}
+
+message GetVideoMemoryResponse {
+  VideoMemory video_memory = 1;
+}
+
+// Embedding
+message EmbedImageRequest {
+  VisualContent image = 1;
+  bool include_objects = 2;
+}
+
+message EmbedImageResponse {
+  Embedding scene_embedding = 1;
+  repeated ObjectDetection objects = 2;
+  int64 processing_time_ms = 3;
+}
+
+message EmbedTextRequest {
+  string text = 1;
+}
+
+message EmbedTextResponse {
+  Embedding embedding = 1;
+  int64 processing_time_ms = 2;
+}
+
+message EmbedBatchRequest {
+  repeated EmbedImageRequest images = 1;
+  repeated string texts = 2;
+}
+
+message EmbedBatchResponse {
+  repeated Embedding image_embeddings = 1;
+  repeated Embedding text_embeddings = 2;
+  int64 processing_time_ms = 3;
+}
