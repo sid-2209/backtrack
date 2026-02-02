@@ -1,0 +1,20 @@
+[project]
+name = "backtrack-scene-graph"
+version = "0.1.0"
+description = "Scene graph generation and ISGR reasoning for VLM memory"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "torch>=2.2.0",
+    "ultralytics>=8.1.0",
+    "pydantic>=2.5.0",
+    "networkx>=3.2.0",
+    "numpy>=1.26.0",
+    "pillow>=10.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]

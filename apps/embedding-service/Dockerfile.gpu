@@ -1,0 +1,48 @@
+# Embedding Service GPU Dockerfile
+FROM nvidia/cuda:12.2.0-runtime-ubuntu22.04
+
+WORKDIR /app
+
+# Install Python and dependencies
+RUN apt-get update && apt-get install -y \
+    python3.11 \
+    python3.11-dev \
+    python3-pip \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set Python 3.11 as default
+RUN ln -sf /usr/bin/python3.11 /usr/bin/python3 \
+    && ln -sf /usr/bin/python3.11 /usr/bin/python
+
+# Install uv
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+
+# Install PyTorch with CUDA
+RUN /root/.local/bin/uv pip install --system \
+    torch torchvision --index-url https://download.pytorch.org/whl/cu118
+
+# Copy dependencies
+COPY apps/embedding-service/pyproject.toml ./
+COPY libs/vlm-embeddings /libs/vlm-embeddings
+
+# Install dependencies
+RUN /root/.local/bin/uv pip install --system . \
+    && /root/.local/bin/uv pip install --system /libs/vlm-embeddings
+
+# Copy application code
+COPY apps/embedding-service/*.py ./
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:8001/health || exit 1
+
+EXPOSE 8001
+
+# GPU environment
+ENV CUDA_VISIBLE_DEVICES=0
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+CMD ["python", "main.py"]

@@ -1,0 +1,67 @@
+[workspace]
+resolver = "2"
+members = [
+    "apps/embedding-service",
+    "apps/query-service",
+    "libs/vlm-embeddings",
+    "libs/scene-graph",
+    "libs/common",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Backtrack Team <team@backtrack.ai>"]
+license = "Apache-2.0"
+repository = "https://github.com/your-org/backtrack"
+
+[workspace.dependencies]
+# Async Runtime
+tokio = { version = "1.35", features = ["full"] }
+async-trait = "0.1"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Vector Operations
+ndarray = "0.15"
+nalgebra = "0.32"
+
+# HTTP
+axum = "0.7"
+reqwest = { version = "0.11", features = ["json"] }
+tower = "0.4"
+tower-http = { version = "0.5", features = ["cors", "trace"] }
+
+# Database
+sqlx = { version = "0.7", features = ["runtime-tokio", "postgres", "uuid", "chrono"] }
+redis = { version = "0.24", features = ["tokio-comp"] }
+
+# Observability
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+opentelemetry = "0.21"
+metrics = "0.22"
+
+# Error Handling
+anyhow = "1.0"
+thiserror = "1.0"
+
+# Utilities
+uuid = { version = "1.6", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+bytes = "1.5"
+base64 = "0.21"
+
+# Testing
+mockall = "0.12"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+
+[profile.dev]
+opt-level = 0
+debug = true

@@ -1,0 +1,78 @@
+# Backtrack - GPU Development Container
+# Supports CUDA for embedding models (SigLIP, CLIP)
+
+FROM nvidia/cuda:12.2.0-devel-ubuntu22.04
+
+# System dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    curl \
+    git \
+    wget \
+    pkg-config \
+    libssl-dev \
+    libpq-dev \
+    ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Rust
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+# Install Python 3.11
+RUN apt-get update && apt-get install -y \
+    python3.11 \
+    python3.11-dev \
+    python3.11-venv \
+    python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN ln -sf /usr/bin/python3.11 /usr/bin/python3 \
+    && ln -sf /usr/bin/python3.11 /usr/bin/python
+
+# Install UV package manager
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.cargo/bin:${PATH}"
+
+# Install Node.js 20
+RUN curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y nodejs \
+    && npm install -g npm@latest
+
+# Set working directory
+WORKDIR /workspace
+
+# Install Python ML dependencies (GPU-accelerated)
+# Using latest stable versions from PyPI with CUDA support
+RUN pip install --no-cache-dir \
+    torch \
+    torchvision \
+    torchaudio \
+    --index-url https://download.pytorch.org/whl/cu118
+
+# Pre-install common ML libraries
+RUN pip install --no-cache-dir \
+    transformers==4.37.0 \
+    open-clip-torch==2.24.0 \
+    timm==0.9.12 \
+    ultralytics==8.1.0 \
+    groundingdino-py==0.1.0 \
+    accelerate==0.26.0 \
+    safetensors==0.4.0
+
+# Install Python development tools
+RUN pip install --no-cache-dir \
+    ruff \
+    black \
+    mypy \
+    pytest \
+    pytest-asyncio \
+    pytest-cov
+
+# Environment variables
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV CUDA_VISIBLE_DEVICES=0
+
+# Default command
+CMD ["/bin/bash"]

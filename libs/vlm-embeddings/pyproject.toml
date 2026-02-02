@@ -1,0 +1,23 @@
+[project]
+name = "backtrack-vlm-embeddings"
+version = "0.1.0"
+description = "VLM-native embedding library with SigLIP, CLIP, and scene encoder support"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+    "torch>=2.2.0",
+    "torchvision>=0.17.0",
+    "transformers>=4.37.0",
+    "open-clip-torch>=2.24.0",
+    "timm>=0.9.12",
+    "pillow>=10.2.0",
+    "numpy>=1.26.0",
+    "pydantic>=2.5.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+]
