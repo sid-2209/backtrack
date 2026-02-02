@@ -17,7 +17,7 @@ from backtrack_storage.repository import (
     EmbeddingRepository,
     VideoRepository,
 )
-from backtrack_storage.database import Database, get_database
+from backtrack_storage.database import Database, DatabaseSettings, get_database
 
 __all__ = [
     # Models
@@ -35,6 +35,7 @@ __all__ = [
     
     # Database
     "Database",
+    "DatabaseSettings",
     "get_database",
 ]
 

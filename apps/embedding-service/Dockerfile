@@ -12,13 +12,13 @@ RUN apt-get update && apt-get install -y \
 # Install uv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Copy dependencies
-COPY apps/embedding-service/pyproject.toml ./
+# Copy package metadata (needed for hatchling build)
+COPY apps/embedding-service/pyproject.toml apps/embedding-service/README.md ./
 COPY libs/vlm-embeddings /libs/vlm-embeddings
 
-# Install dependencies
-RUN /root/.local/bin/uv pip install --system . \
-    && /root/.local/bin/uv pip install --system /libs/vlm-embeddings
+# Install dependencies (libs first, then service)
+RUN /root/.local/bin/uv pip install --system /libs/vlm-embeddings \
+    && /root/.local/bin/uv pip install --system .
 
 # Copy application code
 COPY apps/embedding-service/*.py ./

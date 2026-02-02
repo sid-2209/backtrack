@@ -13,17 +13,17 @@ RUN apt-get update && apt-get install -y \
 # Install uv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Copy dependencies
-COPY apps/visual-ingestion/pyproject.toml ./
+# Copy package metadata (needed for hatchling build)
+COPY apps/visual-ingestion/pyproject.toml apps/visual-ingestion/README.md ./
 COPY libs/storage /libs/storage
 COPY libs/vlm-embeddings /libs/vlm-embeddings
 COPY libs/scene-graph /libs/scene-graph
 
-# Install dependencies
-RUN /root/.local/bin/uv pip install --system . \
+# Install dependencies (libs first, then service)
+RUN /root/.local/bin/uv pip install --system /libs/vlm-embeddings \
+    && /root/.local/bin/uv pip install --system /libs/scene-graph \
     && /root/.local/bin/uv pip install --system /libs/storage \
-    && /root/.local/bin/uv pip install --system /libs/vlm-embeddings \
-    && /root/.local/bin/uv pip install --system /libs/scene-graph
+    && /root/.local/bin/uv pip install --system .
 
 # Copy application code
 COPY apps/visual-ingestion/*.py ./

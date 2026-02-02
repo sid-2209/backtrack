@@ -12,8 +12,8 @@ RUN apt-get update && apt-get install -y \
 # Install uv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Copy dependencies
-COPY apps/api-gateway/pyproject.toml ./
+# Copy package metadata (needed for hatchling build)
+COPY apps/api-gateway/pyproject.toml apps/api-gateway/README.md ./
 
 # Install dependencies
 RUN /root/.local/bin/uv pip install --system .
