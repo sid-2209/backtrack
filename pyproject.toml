@@ -26,6 +26,9 @@ backtrack-spatial-reasoning = { workspace = true }
 backtrack-storage = { workspace = true }
 backtrack-common = { workspace = true }
 backtrack-cross-modal = { workspace = true }
+backtrack-streaming = { workspace = true }
+backtrack-training = { workspace = true }
+backtrack-edge = { workspace = true }
 # SDK
 backtrack = { workspace = true }
 crewai-backtrack = { workspace = true }
@@ -43,6 +46,7 @@ backtrack-lifecycle-manager = { workspace = true }
 
 [tool.uv.workspace]
 members = [
+    # Applications/Services
     "apps/api-gateway",
     "apps/attention-service",
     "apps/embedding-service",
@@ -51,12 +55,18 @@ members = [
     "apps/scene-graph-service",
     "apps/video-service",
     "apps/visual-ingestion",
+    # Core Libraries
     "libs/vlm-embeddings",
     "libs/scene-graph",
     "libs/spatial-reasoning",
     "libs/cross-modal",
     "libs/common",
     "libs/storage",
+    # New Libraries
+    "libs/streaming",
+    "libs/training",
+    "libs/edge",
+    # SDKs
     "sdks/python",
     "sdks/python/integrations/crewai",
     "sdks/python/integrations/langchain",

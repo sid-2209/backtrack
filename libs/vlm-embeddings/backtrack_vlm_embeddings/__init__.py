@@ -10,6 +10,19 @@ from backtrack_vlm_embeddings.embedder import MultimodalEmbedder, EmbeddingSet
 from backtrack_vlm_embeddings.pipeline import EmbeddingPipeline, EmbeddingResult
 from backtrack_vlm_embeddings.cache import EmbeddingCache
 from backtrack_vlm_embeddings.detection import ObjectDetector, TextRegionDetector, DetectedObject
+from backtrack_vlm_embeddings.grounding_dino import (
+    GroundingDINOConfig,
+    GroundedObject,
+    GroundingDINODetector,
+)
+from backtrack_vlm_embeddings.ocr import (
+    OCRConfig,
+    TextRegion,
+    OCRResult,
+    PaddleOCREngine,
+    EasyOCREngine,
+    UnifiedOCREngine,
+)
 
 __all__ = [
     # Config
@@ -30,6 +43,19 @@ __all__ = [
     "ObjectDetector",
     "TextRegionDetector",
     "DetectedObject",
+    
+    # Grounding DINO
+    "GroundingDINOConfig",
+    "GroundedObject",
+    "GroundingDINODetector",
+    
+    # OCR
+    "OCRConfig",
+    "TextRegion",
+    "OCRResult",
+    "PaddleOCREngine",
+    "EasyOCREngine",
+    "UnifiedOCREngine",
     
     # Cache
     "EmbeddingCache",

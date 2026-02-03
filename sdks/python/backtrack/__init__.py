@@ -61,4 +61,12 @@ __all__ = [
     "QueryResult",
 ]
 
+# Lazy imports for integrations (to avoid dependency issues)
+def __getattr__(name):
+    """Lazy load integrations."""
+    if name == "integrations":
+        from backtrack import integrations
+        return integrations
+    raise AttributeError(f"module 'backtrack' has no attribute '{name}'")
+
 __version__ = "0.1.0"

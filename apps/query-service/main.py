@@ -661,6 +661,259 @@ async def get_memory(memory_id: str):
         return result
 
 
+# ============================================================================
+# ENTERPRISE ENDPOINTS - Detailed, Versions, Feedback
+# ============================================================================
+
+class FeedbackRequest(BaseModel):
+    """Submit feedback on a memory."""
+    rating: int = Field(..., ge=-1, le=1, description="-1: negative, 0: neutral, 1: positive")
+    feedback_type: Optional[str] = None
+    comment: Optional[str] = None
+
+
+class MemoryVersionResponse(BaseModel):
+    """Memory version in changelog."""
+    version: int
+    change_type: str
+    content_snapshot: Optional[str]
+    diff_summary: Optional[str]
+    changed_by: Optional[str]
+    created_at: str
+
+
+@app.get("/memory/{memory_id}/detailed")
+async def get_memory_detailed(memory_id: str):
+    """
+    Full memory details for sidebar view.
+    
+    Returns comprehensive data including metadata, source, and feedback.
+    """
+    db = await get_database()
+    from backtrack_storage import MemoryRepository, MemoryVersion, MemoryFeedback, MemorySource
+    from sqlalchemy import select
+    
+    async with db.session() as session:
+        repo = MemoryRepository(session)
+        memory = await repo.get_by_id(UUID(memory_id), include_embeddings=True)
+        
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        
+        # Get source info
+        source_result = await session.execute(
+            select(MemorySource).where(MemorySource.memory_id == UUID(memory_id))
+        )
+        source = source_result.scalar_one_or_none()
+        
+        # Get latest feedback
+        feedback_result = await session.execute(
+            select(MemoryFeedback)
+            .where(MemoryFeedback.memory_id == UUID(memory_id))
+            .order_by(MemoryFeedback.created_at.desc())
+            .limit(1)
+        )
+        feedback = feedback_result.scalar_one_or_none()
+        
+        # Get version count
+        version_result = await session.execute(
+            select(MemoryVersion)
+            .where(MemoryVersion.memory_id == UUID(memory_id))
+            .order_by(MemoryVersion.version.desc())
+            .limit(1)
+        )
+        latest_version = version_result.scalar_one_or_none()
+        
+        return {
+            # Core info
+            "id": str(memory.id),
+            "content": memory.content,
+            "visual_content_url": memory.visual_content_url,
+            "metadata": memory.metadata_,
+            
+            # Timestamps
+            "created_at": memory.created_at.isoformat() if memory.created_at else None,
+            "updated_at": memory.updated_at.isoformat() if memory.updated_at else None,
+            "last_accessed_at": memory.last_accessed_at.isoformat() if memory.last_accessed_at else None,
+            
+            # User info
+            "user_id": memory.user_id,
+            "tenant_id": memory.tenant_id,
+            "created_by": memory.created_by,
+            
+            # Stats
+            "access_count": memory.access_count,
+            "version": latest_version.version if latest_version else 1,
+            
+            # VLM features
+            "has_scene_graph": memory.has_scene_graph,
+            "has_attention_map": memory.has_attention_map,
+            "resolution_levels": memory.resolution_levels,
+            
+            # Objects
+            "objects": [
+                {
+                    "id": str(obj.id),
+                    "label": obj.label,
+                    "bbox": obj.bbox,
+                    "confidence": obj.confidence,
+                    "attributes": obj.attributes,
+                }
+                for obj in memory.object_embeddings
+            ],
+            
+            # Source info
+            "source": {
+                "type": source.source_type if source else "unknown",
+                "app": source.source_app if source else None,
+                "version": source.source_version if source else None,
+                "session_id": source.session_id if source else None,
+                "ingestion_details": source.ingestion_details if source else None,
+            } if source else None,
+            
+            # Feedback
+            "feedback": {
+                "rating": feedback.rating,
+                "type": feedback.feedback_type,
+                "comment": feedback.comment,
+                "resolved": feedback.resolved,
+            } if feedback else None,
+        }
+
+
+@app.get("/memory/{memory_id}/versions")
+async def get_memory_versions(memory_id: str, limit: int = Query(20, ge=1, le=100)):
+    """
+    Get changelog/version history for a memory.
+    
+    Returns all versions in reverse chronological order.
+    """
+    db = await get_database()
+    from backtrack_storage import MemoryVersion
+    from sqlalchemy import select
+    
+    async with db.session() as session:
+        result = await session.execute(
+            select(MemoryVersion)
+            .where(MemoryVersion.memory_id == UUID(memory_id))
+            .order_by(MemoryVersion.version.desc())
+            .limit(limit)
+        )
+        versions = result.scalars().all()
+        
+        return {
+            "memory_id": memory_id,
+            "versions": [
+                {
+                    "version": v.version,
+                    "change_type": v.change_type,
+                    "content_snapshot": v.content_snapshot,
+                    "diff_summary": v.diff_summary,
+                    "changed_by": v.changed_by,
+                    "change_reason": v.change_reason,
+                    "created_at": v.created_at.isoformat(),
+                }
+                for v in versions
+            ],
+            "total": len(versions),
+        }
+
+
+@app.post("/memory/{memory_id}/feedback")
+async def submit_memory_feedback(
+    memory_id: str,
+    request: FeedbackRequest,
+    user_id: str = Query("default"),
+    tenant_id: str = Query("default"),
+):
+    """
+    Submit feedback on a memory (Mem0-style).
+    
+    Rating: -1 (negative), 0 (neutral), 1 (positive)
+    Types: no_strong_match, couldnt_save, conflicting_memories, wrong_extraction, missing_context
+    """
+    db = await get_database()
+    from backtrack_storage import MemoryFeedback
+    from uuid import uuid4
+    
+    async with db.session() as session:
+        feedback = MemoryFeedback(
+            id=uuid4(),
+            memory_id=UUID(memory_id),
+            user_id=user_id,
+            tenant_id=tenant_id,
+            rating=request.rating,
+            feedback_type=request.feedback_type,
+            comment=request.comment,
+        )
+        session.add(feedback)
+        await session.commit()
+        
+        return {
+            "id": str(feedback.id),
+            "memory_id": memory_id,
+            "rating": feedback.rating,
+            "feedback_type": feedback.feedback_type,
+            "created_at": feedback.created_at.isoformat(),
+        }
+
+
+@app.get("/memory/{memory_id}/similar")
+async def get_similar_memories(
+    memory_id: str,
+    limit: int = Query(10, ge=1, le=50),
+):
+    """
+    Find memories similar to the given memory.
+    
+    Uses the memory's embedding to find similar content.
+    """
+    db = await get_database()
+    from backtrack_storage import EmbeddingRepository, MemoryRepository
+    
+    async with db.session() as session:
+        memory_repo = MemoryRepository(session)
+        embed_repo = EmbeddingRepository(session)
+        
+        # Get memory embedding
+        memory = await memory_repo.get_by_id(UUID(memory_id), include_embeddings=True)
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        
+        # Get first embedding
+        if not memory.embeddings:
+            return {"memory_id": memory_id, "similar": [], "total": 0}
+        
+        embedding = memory.embeddings[0]
+        if embedding.scene_embedding is None:
+            return {"memory_id": memory_id, "similar": [], "total": 0}
+        
+        # Search for similar
+        results = await embed_repo.search_similar(
+            query_embedding=embedding.scene_embedding,
+            user_id=memory.user_id,
+            tenant_id=memory.tenant_id,
+            limit=limit + 1,  # +1 to exclude self
+        )
+        
+        # Filter out self
+        similar = [
+            {
+                "memory_id": str(r["memory_id"]),
+                "score": r["score"],
+            }
+            for r in results
+            if str(r["memory_id"]) != memory_id
+        ][:limit]
+        
+        return {
+            "memory_id": memory_id,
+            "similar": similar,
+            "total": len(similar),
+        }
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8004)
+

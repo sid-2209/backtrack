@@ -11,6 +11,13 @@ from backtrack_storage.models import (
     AttentionMap,
     Video,
     VideoFrame,
+    # Enterprise models
+    MemoryVersion,
+    MemoryFeedback,
+    MemorySource,
+    AuditLog,
+    TenantSettings,
+    UserRole,
 )
 from backtrack_storage.repository import (
     MemoryRepository,
@@ -28,6 +35,14 @@ __all__ = [
     "Video",
     "VideoFrame",
     
+    # Enterprise models
+    "MemoryVersion",
+    "MemoryFeedback",
+    "MemorySource",
+    "AuditLog",
+    "TenantSettings",
+    "UserRole",
+    
     # Repositories
     "MemoryRepository",
     "EmbeddingRepository",
@@ -40,3 +55,4 @@ __all__ = [
 ]
 
 __version__ = "0.1.0"
+

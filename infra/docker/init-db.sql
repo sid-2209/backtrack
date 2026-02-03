@@ -172,3 +172,174 @@ CREATE INDEX idx_attention_embedding_hnsw ON attention_maps
 CREATE INDEX idx_frame_embedding_hnsw ON video_frames
     USING hnsw (frame_embedding vector_cosine_ops)
     WITH (m = 16, ef_construction = 64);
+
+-- ============================================================================
+-- ENTERPRISE TABLES - Versions, Feedback, Source, Audit, Tenants
+-- ============================================================================
+
+-- Memory versions (changelog)
+CREATE TABLE IF NOT EXISTS memory_versions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    memory_id UUID NOT NULL,
+    
+    -- Version info
+    version INTEGER NOT NULL,
+    content_snapshot TEXT,
+    metadata_snapshot JSONB,
+    
+    -- Change tracking
+    change_type VARCHAR(50) NOT NULL,  -- created, updated, merged, accessed
+    change_reason TEXT,
+    diff_summary TEXT,
+    changed_by VARCHAR(255),
+    
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    
+    CONSTRAINT fk_memory_version FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE,
+    CONSTRAINT uq_memory_version UNIQUE (memory_id, version)
+);
+
+-- Memory feedback (Mem0-style ratings)
+CREATE TABLE IF NOT EXISTS memory_feedback (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    memory_id UUID NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
+    tenant_id VARCHAR(255) NOT NULL,
+    
+    -- Rating (-1: negative, 0: neutral, 1: positive)
+    rating INTEGER NOT NULL,
+    
+    -- Feedback type
+    feedback_type VARCHAR(50),  -- no_strong_match, couldnt_save, conflicting_memories, etc.
+    
+    -- Comment
+    comment TEXT,
+    
+    -- Resolution
+    resolved BOOLEAN DEFAULT FALSE,
+    resolved_at TIMESTAMPTZ,
+    resolved_by VARCHAR(255),
+    
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    
+    CONSTRAINT fk_memory_feedback FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+);
+
+-- Memory sources (provenance tracking)
+CREATE TABLE IF NOT EXISTS memory_sources (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    memory_id UUID NOT NULL,
+    
+    -- Source info
+    source_type VARCHAR(50) NOT NULL,  -- sdk, api, import, agent, playground
+    source_app VARCHAR(255),
+    source_version VARCHAR(50),
+    
+    -- Session tracking
+    session_id VARCHAR(255),
+    request_id VARCHAR(255),
+    
+    -- Original data
+    original_content TEXT,
+    ingestion_details JSONB,
+    
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    
+    CONSTRAINT fk_memory_source FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
+);
+
+-- Audit logs (SOC 2 compliance)
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id VARCHAR(255) NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
+    
+    -- Action
+    action VARCHAR(100) NOT NULL,  -- memory.create, memory.read, etc.
+    
+    -- Resource
+    resource_type VARCHAR(50) NOT NULL,
+    resource_id VARCHAR(255),
+    
+    -- Request context
+    ip_address VARCHAR(45),
+    user_agent VARCHAR(500),
+    request_id VARCHAR(255),
+    
+    -- Result
+    status VARCHAR(20) NOT NULL,  -- success, error, denied
+    error_message TEXT,
+    
+    -- Extra
+    metadata JSONB,
+    
+    timestamp TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Tenant settings (multi-tenancy)
+CREATE TABLE IF NOT EXISTS tenant_settings (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id VARCHAR(255) NOT NULL UNIQUE,
+    
+    -- Organization
+    org_name VARCHAR(255) NOT NULL,
+    tier VARCHAR(50) DEFAULT 'free',  -- free, pro, enterprise
+    
+    -- Data settings
+    data_region VARCHAR(50) DEFAULT 'us-east',
+    retention_days INTEGER DEFAULT 365,
+    max_memories INTEGER DEFAULT 10000,
+    
+    -- Features
+    features_enabled JSONB,
+    
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Enterprise indexes
+CREATE INDEX idx_memory_versions_memory ON memory_versions(memory_id);
+CREATE INDEX idx_memory_feedback_memory ON memory_feedback(memory_id);
+CREATE INDEX idx_memory_feedback_user ON memory_feedback(user_id);
+CREATE INDEX idx_memory_sources_memory ON memory_sources(memory_id);
+CREATE INDEX idx_audit_logs_tenant ON audit_logs(tenant_id);
+CREATE INDEX idx_audit_logs_user ON audit_logs(user_id);
+CREATE INDEX idx_audit_logs_timestamp ON audit_logs(timestamp);
+CREATE INDEX idx_audit_logs_resource ON audit_logs(resource_type, resource_id);
+CREATE INDEX idx_tenant_settings_tenant ON tenant_settings(tenant_id);
+
+-- =====================================================================
+-- RBAC: User Roles
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS user_roles (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id VARCHAR(255) NOT NULL,
+    tenant_id VARCHAR(255) NOT NULL,
+    
+    -- Role definition
+    role VARCHAR(50) NOT NULL,  -- viewer, editor, admin, owner
+    
+    -- Granular permissions
+    permissions JSONB,  -- ["read", "write", "delete", "admin"]
+    
+    -- Scope restrictions
+    allowed_memory_types JSONB,  -- ["image", "video"]
+    ip_restrictions JSONB,  -- CIDR ranges
+    
+    -- Status
+    is_active BOOLEAN DEFAULT TRUE,
+    expires_at TIMESTAMPTZ,
+    
+    -- Audit
+    invited_by VARCHAR(255),
+    last_active_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    
+    CONSTRAINT uq_user_roles_tenant_user UNIQUE (tenant_id, user_id)
+);
+
+-- RBAC indexes
+CREATE INDEX idx_user_roles_tenant ON user_roles(tenant_id);
+CREATE INDEX idx_user_roles_user ON user_roles(user_id);
+CREATE INDEX idx_user_roles_role ON user_roles(role);

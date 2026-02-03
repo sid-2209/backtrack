@@ -1,0 +1,480 @@
+syntax = "proto3";
+
+package backtrack.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/backtrack-ai/backtrack/api/grpc/v1;v1";
+
+// =============================================================================
+// Backtrack Memory Service
+// =============================================================================
+
+// VisualMemoryService provides high-performance access to visual memory operations.
+service VisualMemoryService {
+    // Store a new visual memory
+    rpc StoreMemory(StoreMemoryRequest) returns (StoreMemoryResponse);
+    
+    // Get a memory by ID
+    rpc GetMemory(GetMemoryRequest) returns (GetMemoryResponse);
+    
+    // Delete a memory
+    rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+    
+    // Query memories by text
+    rpc QueryByText(QueryByTextRequest) returns (QueryResponse);
+    
+    // Query memories by image similarity
+    rpc QueryByImage(QueryByImageRequest) returns (QueryResponse);
+    
+    // Query memories with spatial constraints
+    rpc QuerySpatial(QuerySpatialRequest) returns (QueryResponse);
+    
+    // Hybrid query combining multiple modalities
+    rpc QueryHybrid(QueryHybridRequest) returns (QueryResponse);
+    
+    // Stream memories for a user
+    rpc StreamMemories(StreamMemoriesRequest) returns (stream VisualMemory);
+    
+    // Bulk store memories
+    rpc BulkStoreMemories(stream StoreMemoryRequest) returns (BulkStoreResponse);
+}
+
+// SceneGraphService provides access to scene graph operations.
+service SceneGraphService {
+    // Get scene graph for a memory
+    rpc GetSceneGraph(GetSceneGraphRequest) returns (SceneGraph);
+    
+    // Query scene graphs with spatial constraints
+    rpc QuerySceneGraphs(QuerySceneGraphsRequest) returns (QuerySceneGraphsResponse);
+    
+    // Regenerate scene graph for a memory
+    rpc RegenerateSceneGraph(RegenerateSceneGraphRequest) returns (SceneGraph);
+}
+
+// AttentionService provides access to attention data operations.
+service AttentionService {
+    // Capture attention data
+    rpc CaptureAttention(CaptureAttentionRequest) returns (CaptureAttentionResponse);
+    
+    // Get attention map for a memory
+    rpc GetAttentionMap(GetAttentionMapRequest) returns (AttentionMap);
+    
+    // Query by attention similarity
+    rpc QueryByAttention(QueryByAttentionRequest) returns (QueryAttentionResponse);
+}
+
+// VideoService provides access to video memory operations.
+service VideoService {
+    // Store a video
+    rpc StoreVideo(StoreVideoRequest) returns (StoreVideoResponse);
+    
+    // Get video by ID
+    rpc GetVideo(GetVideoRequest) returns (VideoMemory);
+    
+    // Find moments in a video
+    rpc FindMoments(FindMomentsRequest) returns (FindMomentsResponse);
+    
+    // Stream video processing progress
+    rpc StreamVideoProcessing(StreamVideoProcessingRequest) returns (stream VideoProcessingUpdate);
+}
+
+// =============================================================================
+// Common Types
+// =============================================================================
+
+// Bounding box for object detection
+message BoundingBox {
+    float x = 1;
+    float y = 2;
+    float width = 3;
+    float height = 4;
+}
+
+// Vector embedding
+message Embedding {
+    repeated float values = 1;
+    int32 dimension = 2;
+    string model = 3;
+}
+
+// Image URLs at different resolutions
+message ImageUrls {
+    string thumbnail = 1;
+    string medium = 2;
+    string full = 3;
+}
+
+// Detected object in an image
+message ObjectDetection {
+    string id = 1;
+    string label = 2;
+    BoundingBox bbox = 3;
+    float confidence = 4;
+    Embedding embedding = 5;
+    google.protobuf.Struct attributes = 6;
+}
+
+// Spatial relationship types
+enum SpatialRelationType {
+    SPATIAL_RELATION_UNSPECIFIED = 0;
+    LEFT_OF = 1;
+    RIGHT_OF = 2;
+    ABOVE = 3;
+    BELOW = 4;
+    CONTAINS = 5;
+    CONTAINED_BY = 6;
+    OVERLAPS = 7;
+    ADJACENT_TO = 8;
+    CONNECTED_TO = 9;
+    PART_OF = 10;
+    USES = 11;
+    DISPLAYS = 12;
+    ANNOTATES = 13;
+}
+
+// Spatial relationship between objects
+message SpatialRelationship {
+    string subject_id = 1;
+    SpatialRelationType relation = 2;
+    string object_id = 3;
+    float distance = 4;
+    float confidence = 5;
+}
+
+// Scene graph representing objects and their relationships
+message SceneGraph {
+    string id = 1;
+    string memory_id = 2;
+    repeated ObjectDetection objects = 3;
+    repeated SpatialRelationship relationships = 4;
+    string description = 5;
+    google.protobuf.Timestamp created_at = 6;
+}
+
+// Saliency region in attention map
+message SaliencyRegion {
+    BoundingBox bbox = 1;
+    float score = 2;
+    string label = 3;
+}
+
+// Attention map for a memory
+message AttentionMap {
+    string id = 1;
+    string memory_id = 2;
+    string model = 3;
+    string heatmap_url = 4;
+    Embedding attention_embedding = 5;
+    repeated SaliencyRegion saliency_regions = 6;
+    string task_context = 7;
+    google.protobuf.Timestamp created_at = 8;
+}
+
+// Visual memory entry
+message VisualMemory {
+    string id = 1;
+    string user_id = 2;
+    string tenant_id = 3;
+    string content = 4;
+    Embedding scene_embedding = 5;
+    Embedding text_embedding = 6;
+    repeated ObjectDetection objects = 7;
+    SceneGraph scene_graph = 8;
+    AttentionMap attention_map = 9;
+    ImageUrls image_urls = 10;
+    google.protobuf.Struct metadata = 11;
+    google.protobuf.Timestamp created_at = 12;
+    google.protobuf.Timestamp updated_at = 13;
+}
+
+// Video keyframe
+message VideoKeyframe {
+    int32 frame_number = 1;
+    int32 timestamp_ms = 2;
+    string frame_url = 3;
+    string thumbnail_url = 4;
+    bool is_scene_change = 5;
+    float scene_change_score = 6;
+    SceneGraph scene_graph = 7;
+}
+
+// Video memory entry
+message VideoMemory {
+    string id = 1;
+    string memory_id = 2;
+    string user_id = 3;
+    int32 duration_ms = 4;
+    float fps = 5;
+    int32 width = 6;
+    int32 height = 7;
+    repeated VideoKeyframe keyframes = 8;
+    google.protobuf.Struct metadata = 9;
+    google.protobuf.Timestamp created_at = 10;
+}
+
+// Video moment matching a query
+message VideoMoment {
+    string video_id = 1;
+    int32 frame_number = 2;
+    int32 timestamp_ms = 3;
+    string frame_url = 4;
+    float score = 5;
+    string context = 6;
+}
+
+// Memory result with similarity score
+message MemoryResult {
+    VisualMemory memory = 1;
+    float similarity = 2;
+}
+
+// =============================================================================
+// Request/Response Messages
+// =============================================================================
+
+// Visual content input
+message VisualContent {
+    oneof content {
+        bytes image_bytes = 1;
+        string image_url = 2;
+        string base64_data = 3;
+    }
+    string mime_type = 4;
+}
+
+// Store memory request
+message StoreMemoryRequest {
+    string user_id = 1;
+    string tenant_id = 2;
+    VisualContent visual_content = 3;
+    string content = 4;
+    bool extract_scene_graph = 5;
+    bool store_multi_resolution = 6;
+    bytes attention_data = 7;
+    string attention_model = 8;
+    google.protobuf.Struct metadata = 9;
+}
+
+// Store memory response
+message StoreMemoryResponse {
+    VisualMemory memory = 1;
+    int32 processing_time_ms = 2;
+}
+
+// Get memory request
+message GetMemoryRequest {
+    string id = 1;
+    string user_id = 2;
+    bool include_scene_graph = 3;
+    bool include_attention = 4;
+}
+
+// Get memory response
+message GetMemoryResponse {
+    VisualMemory memory = 1;
+}
+
+// Delete memory request
+message DeleteMemoryRequest {
+    string id = 1;
+    string user_id = 2;
+}
+
+// Delete memory response
+message DeleteMemoryResponse {
+    bool success = 1;
+    string id = 2;
+}
+
+// Query by text request
+message QueryByTextRequest {
+    string user_id = 1;
+    string text = 2;
+    int32 top_k = 3;
+    float min_similarity = 4;
+    bool include_scene_graph = 5;
+    bool include_attention = 6;
+    google.protobuf.Struct metadata_filter = 7;
+}
+
+// Query by image request
+message QueryByImageRequest {
+    string user_id = 1;
+    VisualContent reference_image = 2;
+    int32 top_k = 3;
+    float min_similarity = 4;
+}
+
+// Spatial constraint for queries
+message SpatialConstraint {
+    string subject = 1;
+    SpatialRelationType relation = 2;
+    string object = 3;
+    google.protobuf.Struct attributes = 4;
+}
+
+// Query spatial request
+message QuerySpatialRequest {
+    string user_id = 1;
+    repeated SpatialConstraint constraints = 2;
+    string text_query = 3;
+    int32 top_k = 4;
+}
+
+// Hybrid query request
+message QueryHybridRequest {
+    string user_id = 1;
+    string text_query = 2;
+    VisualContent reference_image = 3;
+    repeated SpatialConstraint spatial_constraints = 4;
+    int32 top_k = 5;
+    float vector_weight = 6;
+    bool include_scene_graph = 7;
+    bool include_attention = 8;
+}
+
+// Query response
+message QueryResponse {
+    repeated MemoryResult results = 1;
+    int32 query_time_ms = 2;
+    int32 vector_search_time_ms = 3;
+    int32 graph_search_time_ms = 4;
+    int32 fusion_time_ms = 5;
+}
+
+// Stream memories request
+message StreamMemoriesRequest {
+    string user_id = 1;
+    int32 batch_size = 2;
+    google.protobuf.Timestamp since = 3;
+}
+
+// Bulk store response
+message BulkStoreResponse {
+    int32 stored_count = 1;
+    repeated string failed_ids = 2;
+    int32 total_processing_time_ms = 3;
+}
+
+// Get scene graph request
+message GetSceneGraphRequest {
+    string memory_id = 1;
+}
+
+// Query scene graphs request
+message QuerySceneGraphsRequest {
+    string user_id = 1;
+    repeated SpatialConstraint constraints = 2;
+    int32 top_k = 3;
+}
+
+// Query scene graphs response
+message QuerySceneGraphsResponse {
+    repeated SceneGraph scene_graphs = 1;
+}
+
+// Regenerate scene graph request
+message RegenerateSceneGraphRequest {
+    string memory_id = 1;
+}
+
+// Capture attention request
+message CaptureAttentionRequest {
+    string memory_id = 1;
+    string model = 2;
+    bytes attention_data = 3;
+    VisualContent original_image = 4;
+    string task_context = 5;
+    repeated float layer_weights = 6;
+}
+
+// Capture attention response
+message CaptureAttentionResponse {
+    AttentionMap attention_map = 1;
+    int32 processing_time_ms = 2;
+}
+
+// Get attention map request
+message GetAttentionMapRequest {
+    string memory_id = 1;
+}
+
+// Query by attention request
+message QueryByAttentionRequest {
+    repeated float attention_embedding = 1;
+    string model_filter = 2;
+    int32 top_k = 3;
+}
+
+// Query attention response
+message QueryAttentionResponse {
+    repeated AttentionMap attention_maps = 1;
+    repeated float similarities = 2;
+}
+
+// Store video request
+message StoreVideoRequest {
+    string user_id = 1;
+    string tenant_id = 2;
+    oneof video_source {
+        string video_url = 3;
+        bytes video_bytes = 4;
+    }
+    string content = 5;
+    bool extract_keyframes = 6;
+    bool generate_scene_graphs = 7;
+    bool track_objects = 8;
+    float keyframe_interval_sec = 9;
+    google.protobuf.Struct metadata = 10;
+}
+
+// Store video response
+message StoreVideoResponse {
+    VideoMemory video_memory = 1;
+    int32 processing_time_ms = 2;
+}
+
+// Get video request
+message GetVideoRequest {
+    string id = 1;
+    string user_id = 2;
+}
+
+// Find moments request
+message FindMomentsRequest {
+    string user_id = 1;
+    string video_id = 2;
+    string query = 3;
+    int32 top_k = 4;
+}
+
+// Find moments response
+message FindMomentsResponse {
+    repeated VideoMoment moments = 1;
+}
+
+// Stream video processing request
+message StreamVideoProcessingRequest {
+    string video_id = 1;
+}
+
+// Video processing stage
+enum VideoProcessingStage {
+    VIDEO_PROCESSING_STAGE_UNSPECIFIED = 0;
+    UPLOADING = 1;
+    EXTRACTING = 2;
+    EMBEDDING = 3;
+    GRAPHING = 4;
+    COMPLETE = 5;
+    FAILED = 6;
+}
+
+// Video processing update
+message VideoProcessingUpdate {
+    string video_id = 1;
+    VideoProcessingStage stage = 2;
+    float progress = 3;
+    string message = 4;
+}

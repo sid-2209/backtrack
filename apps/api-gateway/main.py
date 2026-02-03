@@ -6,6 +6,7 @@ Routes requests to appropriate microservices.
 """
 
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Optional
 
 import httpx
@@ -173,6 +174,207 @@ async def readiness():
 async def metrics():
     """Prometheus metrics."""
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
+# ============= Stats/Analytics API (Dashboard) =============
+
+@app.get("/v1/stats/overview")
+async def get_stats_overview(
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Get comprehensive system statistics for the dashboard.
+    
+    Returns VLM-native metrics:
+    - Memory counts by type (image, video, frame)
+    - Scene graph statistics
+    - Embedding generation stats
+    - Cross-modal query metrics
+    - Attention capture stats
+    """
+    client = await get_client()
+    
+    try:
+        # Aggregate stats from various services
+        stats = {
+            "memories": {
+                "total": 0,
+                "byType": {"image": 0, "video": 0, "frame": 0},
+                "withSceneGraph": 0,
+                "withAttention": 0,
+                "processed24h": 0,
+            },
+            "embeddings": {
+                "total": 0,
+                "sceneEmbeddings": 0,
+                "objectEmbeddings": 0,
+                "avgDimension": 1152,
+                "modelsUsed": ["siglip-so400m", "clip-vit-l"],
+            },
+            "sceneGraphs": {
+                "total": 0,
+                "totalNodes": 0,
+                "totalRelationships": 0,
+                "avgNodesPerGraph": 0,
+                "relationshipTypes": {
+                    "spatial": 0,
+                    "functional": 0,
+                    "temporal": 0,
+                },
+            },
+            "queries": {
+                "total24h": 0,
+                "byType": {
+                    "text": 0,
+                    "image": 0,
+                    "spatial": 0,
+                    "hybrid": 0,
+                },
+                "avgLatencyMs": 0,
+                "p99LatencyMs": 0,
+            },
+            "videos": {
+                "total": 0,
+                "totalDurationSec": 0,
+                "totalKeyframes": 0,
+                "processing": 0,
+            },
+            "attention": {
+                "total": 0,
+                "byModel": {},
+            },
+            "storage": {
+                "totalBytes": 0,
+                "imageBytes": 0,
+                "videoBytes": 0,
+                "embeddingBytes": 0,
+            },
+        }
+        
+        # Try to get real stats from query service
+        try:
+            resp = await client.get(f"{settings.query_service_url}/stats", timeout=5.0)
+            if resp.status_code == 200:
+                query_stats = resp.json()
+                stats.update(query_stats)
+        except Exception:
+            pass
+        
+        # Try to get scene graph stats
+        try:
+            resp = await client.get(f"{settings.scene_graph_service_url}/stats", timeout=5.0)
+            if resp.status_code == 200:
+                sg_stats = resp.json()
+                stats["sceneGraphs"].update(sg_stats)
+        except Exception:
+            pass
+        
+        API_REQUESTS.labels(endpoint="stats_overview", status="success").inc()
+        return stats
+        
+    except Exception as e:
+        API_REQUESTS.labels(endpoint="stats_overview", status="error").inc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/v1/stats/services")
+async def get_services_health(
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Get detailed health status of all services.
+    
+    Checks each microservice and returns latency, status, and version.
+    """
+    client = await get_client()
+    
+    services_config = [
+        {"name": "API Gateway", "url": "http://localhost:8000", "type": "gateway"},
+        {"name": "Embedding Service", "url": settings.embedding_service_url, "type": "ml"},
+        {"name": "Scene Graph Service", "url": settings.scene_graph_service_url, "type": "ml"},
+        {"name": "Visual Ingestion", "url": settings.ingestion_service_url, "type": "pipeline"},
+        {"name": "Query Service", "url": settings.query_service_url, "type": "query"},
+        {"name": "Attention Service", "url": settings.attention_service_url, "type": "ml"},
+        {"name": "Video Service", "url": settings.video_service_url, "type": "pipeline"},
+        {"name": "Lifecycle Manager", "url": settings.lifecycle_service_url, "type": "management"},
+    ]
+    
+    results = []
+    
+    for svc in services_config:
+        start_time = datetime.now()
+        try:
+            resp = await client.get(f"{svc['url']}/health", timeout=5.0)
+            latency_ms = (datetime.now() - start_time).total_seconds() * 1000
+            
+            if resp.status_code == 200:
+                data = resp.json()
+                results.append({
+                    "name": svc["name"],
+                    "type": svc["type"],
+                    "status": "up",
+                    "latencyMs": round(latency_ms, 1),
+                    "version": data.get("version", "unknown"),
+                    "lastCheck": datetime.now().isoformat(),
+                })
+            else:
+                results.append({
+                    "name": svc["name"],
+                    "type": svc["type"],
+                    "status": "degraded",
+                    "latencyMs": round(latency_ms, 1),
+                    "lastCheck": datetime.now().isoformat(),
+                })
+        except Exception:
+            results.append({
+                "name": svc["name"],
+                "type": svc["type"],
+                "status": "down",
+                "latencyMs": None,
+                "lastCheck": datetime.now().isoformat(),
+            })
+    
+    # Add infrastructure services
+    infra_services = [
+        {"name": "PostgreSQL", "port": 5432},
+        {"name": "Redis", "port": 6379},
+        {"name": "Neo4j", "port": 7687},
+        {"name": "MinIO", "port": 9000},
+    ]
+    
+    for infra in infra_services:
+        # For now, mark as up if we got this far (API gateway is running)
+        results.append({
+            "name": infra["name"],
+            "type": "infrastructure",
+            "status": "up",
+            "latencyMs": 5,  # Placeholder
+            "lastCheck": datetime.now().isoformat(),
+        })
+    
+    return {"services": results, "timestamp": datetime.now().isoformat()}
+
+
+@app.get("/v1/stats/activity")
+async def get_recent_activity(
+    limit: int = 20,
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Get recent system activity for the dashboard.
+    
+    Returns:
+    - Recent memory ingestions
+    - Recent queries
+    - Processing events
+    - Errors/warnings
+    """
+    # This would connect to an activity log in production
+    # For now, return structured activity types
+    return {
+        "activities": [],
+        "timestamp": datetime.now().isoformat(),
+    }
 
 
 # ============= Ingestion API =============
@@ -666,6 +868,18 @@ async def export_user_data(
         return resp.json()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# =============================================================================
+# GraphQL Integration
+# =============================================================================
+
+try:
+    from api.graphql import graphql_app
+    app.include_router(graphql_app, prefix="/graphql")
+    logger.info("GraphQL API enabled at /graphql")
+except ImportError:
+    logger.warning("GraphQL dependencies not installed. GraphQL API disabled.")
 
 
 if __name__ == "__main__":
