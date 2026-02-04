@@ -74,3 +74,29 @@ volumes:
   redis_data:
   neo4j_data:
   minio_data:
+  ocr_models:
+
+# Optional: Add OCR service for local development with precise text annotation
+# Uncomment the following to run OCR service in Docker for development:
+#
+#  ocr-service:
+#    build:
+#      context: ../../
+#      dockerfile: apps/ocr-service/Dockerfile
+#    container_name: backtrack-ocr-dev
+#    environment:
+#      OCR_HOST: "0.0.0.0"
+#      OCR_PORT: "8010"
+#      OCR_BACKEND: easyocr
+#      OCR_LANGUAGES: en
+#      OCR_USE_GPU: "false"
+#    ports:
+#      - "8010:8010"
+#    volumes:
+#      - ocr_models:/app/ocr_models  # Cache models between restarts
+#    healthcheck:
+#      test: [ "CMD", "curl", "-f", "http://localhost:8010/health" ]
+#      interval: 30s
+#      timeout: 30s
+#      retries: 5
+#      start_period: 120s

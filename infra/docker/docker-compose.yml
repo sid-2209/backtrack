@@ -273,6 +273,39 @@ services:
     networks:
       - backtrack
 
+  # OCR Service - Precise text localization with EasyOCR
+  ocr-service:
+    build:
+      context: ../../
+      dockerfile: apps/ocr-service/Dockerfile
+    container_name: backtrack-ocr
+    environment:
+      OCR_HOST: "0.0.0.0"
+      OCR_PORT: "8010"
+      OCR_BACKEND: easyocr
+      OCR_LANGUAGES: en
+      OCR_USE_GPU: "false"
+      OCR_MODEL_DIR: /app/ocr_models
+      OCR_MIN_CONFIDENCE: "0.3"
+    ports:
+      - "8010:8010"
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8010/health" ]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 120s  # EasyOCR takes time to load models
+    networks:
+      - backtrack
+    # Uncomment for GPU support:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
   api-gateway:
     build:
       context: ../../
@@ -286,6 +319,7 @@ services:
       BACKTRACK_ATTENTION_SERVICE_URL: http://attention-service:8005
       BACKTRACK_LIFECYCLE_SERVICE_URL: http://lifecycle-manager:8006
       BACKTRACK_VIDEO_SERVICE_URL: http://video-service:8007
+      BACKTRACK_OCR_SERVICE_URL: http://ocr-service:8010
     ports:
       - "8000:8000"
     depends_on:
@@ -296,6 +330,7 @@ services:
       - attention-service
       - video-service
       - lifecycle-manager
+      - ocr-service
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8000/health" ]
       interval: 30s

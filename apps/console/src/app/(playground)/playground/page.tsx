@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -55,6 +55,9 @@ import { useUserStore, useThemeStore, useCommandPaletteStore } from "@/lib/store
 import { playgroundAPI, fileToBase64, MemoryResult as ApiMemoryResult } from "@/lib/playground-api";
 import { vlmChat, VLM_MODELS, buildBacktrackSystemPrompt, buildMessagesWithMemoryImages, formatUserMessage, type VLMChatMessage, type BacktrackMemoryContext } from "@/lib/vlm-chat";
 import { MemoryDetailModal } from "@/components/memory-detail-modal";
+import { SlashCommandMenu, MemoryPicker, useSlashCommandDetection, SLASH_COMMANDS, type SlashCommand, type SelectedMemory } from "@/components/slash-command-menu";
+import { CommandExecutor } from "@/lib/command-executor";
+import { ChatMessage, ChatLoadingIndicator } from "@/components/chat-message";
 
 // Types
 interface Attachment {
@@ -69,6 +72,19 @@ interface Message {
   content: string;
   attachments?: Attachment[];
   timestamp: Date;
+  /** Image URL context - for assistant messages, this is the image they're analyzing */
+  imageContext?: string;
+  /** Pre-computed OCR annotations (from OCR service - precise bounding boxes) */
+  ocrAnnotations?: Array<{
+    id: string;
+    label: string;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    color: string;
+    confidence?: number;
+  }>;
 }
 
 interface Chat {
@@ -224,6 +240,15 @@ export default function PlaygroundPage() {
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
   const [isMemoryModalOpen, setIsMemoryModalOpen] = useState(false);
   
+  // Slash command state
+  const [showSlashMenu, setShowSlashMenu] = useState(false);
+  const [showMemoryPicker, setShowMemoryPicker] = useState(false);
+  const [pendingCommand, setPendingCommand] = useState<SlashCommand | null>(null);
+  const [selectedMemoryForCommand, setSelectedMemoryForCommand] = useState<SelectedMemory | null>(null);
+  
+  // Image context state - tracks the current image being discussed (for annotation overlay)
+  const [currentImageContext, setCurrentImageContext] = useState<string | null>(null);
+  
   // VLM state - API key loaded from environment variable only
   const [vlmApiKey, setVlmApiKey] = useState<string>(process.env.NEXT_PUBLIC_FIREWORKS_API_KEY || "");
   const [selectedVlmModel, setSelectedVlmModel] = useState<string>(VLM_MODELS.QWEN3_VL_235B);
@@ -243,10 +268,26 @@ export default function PlaygroundPage() {
   const [rightSidebarWidth, setRightSidebarWidth] = useState(256);
   const [isResizing, setIsResizing] = useState(false);
   const resizeRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeChat = chats.find((c) => c.id === activeChatId);
+
+  // Slash command detection
+  const { isSlashCommand, commandArgs, matchedCommand, showMenu: shouldShowSlashMenu } = 
+    useSlashCommandDetection(inputValue);
+  
+  // Memories for command context
+  const memoriesForCommands: SelectedMemory[] = useMemo(() => 
+    memories.map((m) => ({
+      id: m.id,
+      content: m.content,
+      source: m.source,
+      thumbnailUrl: m.thumbnailUrl,
+    })),
+    [memories]
+  );
 
   // Handle resize of right sidebar
   useEffect(() => {
@@ -275,6 +316,11 @@ export default function PlaygroundPage() {
       window.removeEventListener("mouseup", handleMouseUp);
     };
   }, [isResizing]);
+
+  // Show/hide slash command menu based on input
+  useEffect(() => {
+    setShowSlashMenu(shouldShowSlashMenu);
+  }, [shouldShowSlashMenu]);
 
   // Load settings from localStorage on mount
   useEffect(() => {
@@ -447,9 +493,198 @@ export default function PlaygroundPage() {
     }
   };
 
-  // Send message
+  // Handle slash command selection from menu
+  const handleSlashCommandSelect = useCallback((command: SlashCommand) => {
+    setShowSlashMenu(false);
+    
+    if (command.requiresMemory && memoriesForCommands.length > 0 && !selectedMemoryForCommand) {
+      // Open memory picker for commands that need a memory
+      setPendingCommand(command);
+      setShowMemoryPicker(true);
+      setInputValue(`/${command.name} `);
+    } else {
+      // Set the command in input
+      setInputValue(`/${command.name} `);
+      inputRef.current?.focus();
+    }
+  }, [memoriesForCommands, selectedMemoryForCommand]);
+
+  // Handle memory selection for command
+  const handleMemorySelectForCommand = useCallback((memory: SelectedMemory) => {
+    setShowMemoryPicker(false);
+    setSelectedMemoryForCommand(memory);
+    
+    if (pendingCommand) {
+      setInputValue(`/${pendingCommand.name} @mem:${memory.id} `);
+      setPendingCommand(null);
+    }
+    
+    inputRef.current?.focus();
+  }, [pendingCommand]);
+
+  // Execute slash command
+  const executeSlashCommand = useCallback(async (command: SlashCommand, args: string) => {
+    if (!activeChat) return;
+
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    // Add user message showing the command
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: "user",
+      content: `/${command.name} ${args}`.trim(),
+      timestamp: new Date(),
+    };
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === activeChatId
+          ? {
+              ...c,
+              messages: [...c.messages, userMessage],
+              name: c.messages.length === 0 ? `/${command.name}` : c.name,
+            }
+          : c
+      )
+    );
+
+    try {
+      const result = await CommandExecutor.execute({
+        command,
+        args,
+        memoryId: selectedMemoryForCommand?.id,
+        memories: memoriesForCommands.map((m) => ({
+          id: m.id,
+          content: m.content,
+          source: m.source,
+          thumbnailUrl: m.thumbnailUrl,
+        })),
+        selectedMemory: selectedMemoryForCommand ? {
+          id: selectedMemoryForCommand.id,
+          content: selectedMemoryForCommand.content,
+        } : null,
+        vlmApiKey,
+        vlmModel: selectedVlmModel,
+        settings: {
+          query: {
+            defaultLimit: settings.query.defaultLimit,
+            scoreThreshold: settings.query.scoreThreshold,
+          },
+          sceneGraph: {
+            minConfidence: settings.sceneGraph.minConfidence,
+          },
+        },
+      });
+
+      // Handle special result types
+      if (result.type === "upload") {
+        fileInputRef.current?.click();
+        setInputValue("");
+        setSelectedMemoryForCommand(null);
+        setIsLoading(false);
+        return;
+      }
+
+      if (result.needsMemorySelection && result.command) {
+        setPendingCommand(result.command);
+        setShowMemoryPicker(true);
+        setIsLoading(false);
+        return;
+      }
+
+      // Update memories if returned
+      if (result.memories && result.memories.length > 0) {
+        setMemories(result.memories.map((m) => ({
+          id: m.id,
+          content: m.content,
+          source: m.source || "command_result",
+          timestamp: new Date(),
+          type: m.type || "visual",
+          thumbnailUrl: m.thumbnailUrl,
+        })));
+      }
+
+      // Extract image context from command result data (for annotation commands)
+      const resultData = result.data as { 
+        imageBase64?: string; 
+        memoryId?: string; 
+        action?: string;
+        ocrAnnotations?: Array<{
+          id: string;
+          label: string;
+          x1: number;
+          y1: number;
+          x2: number;
+          y2: number;
+          color: string;
+          confidence?: number;
+        }>;
+      } | undefined;
+      let imageContext: string | undefined;
+      
+      if (resultData?.imageBase64) {
+        // Command returned image data directly
+        imageContext = resultData.imageBase64;
+        // Also update the global image context for future messages
+        setCurrentImageContext(resultData.imageBase64);
+      } else if (resultData?.memoryId) {
+        // Command referenced a memory - use current context or fetch
+        imageContext = currentImageContext || undefined;
+      }
+
+      // Add assistant response
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: result.content,
+        timestamp: new Date(),
+        imageContext, // Include image context for annotation overlay
+        ocrAnnotations: resultData?.ocrAnnotations, // Include OCR annotations (precise bounding boxes)
+      };
+
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === activeChatId
+            ? { ...c, messages: [...c.messages, assistantMessage] }
+            : c
+        )
+      );
+    } catch (error) {
+      console.error("Command execution failed:", error);
+      const errorMsg = error instanceof Error ? error.message : "Command failed";
+      setErrorMessage(errorMsg);
+
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: `❌ Command failed: ${errorMsg}`,
+        timestamp: new Date(),
+      };
+
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === activeChatId
+            ? { ...c, messages: [...c.messages, assistantMessage] }
+            : c
+        )
+      );
+    } finally {
+      setIsLoading(false);
+      setInputValue("");
+      setSelectedMemoryForCommand(null);
+    }
+  }, [activeChat, activeChatId, selectedMemoryForCommand, memoriesForCommands, vlmApiKey, selectedVlmModel, settings, currentImageContext]);
+
+  // Send message (handles both regular messages and slash commands)
   const sendMessage = useCallback(async () => {
     if (!inputValue.trim() || isLoading || !activeChat) return;
+
+    // Check if this is a slash command
+    if (isSlashCommand && matchedCommand) {
+      await executeSlashCommand(matchedCommand, commandArgs);
+      return;
+    }
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -664,14 +899,27 @@ export default function PlaygroundPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [inputValue, isLoading, activeChat, activeChatId, settings.query.defaultLimit, settings.query.scoreThreshold, inferMemoryType]);
+  }, [inputValue, isLoading, activeChat, activeChatId, settings.query.defaultLimit, settings.query.scoreThreshold, inferMemoryType, isSlashCommand, matchedCommand, commandArgs, executeSlashCommand]);
 
-  // Handle feature action
-  const handleFeatureAction = (actionId: string, example: string) => {
-    if (actionId === "upload") {
+  // Handle feature action (legacy - now using slash commands)
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const handleFeatureAction = (actionId: string, _example: string) => {
+    // Map feature actions to slash commands
+    const commandMap: Record<string, string> = {
+      upload: "/store",
+      search: "/query ",
+      spatial: "/spatial ",
+      graph: "/graph ",
+      attention: "/attention ",
+      video: "/video ",
+    };
+    
+    const slashCommand = commandMap[actionId];
+    if (slashCommand) {
+      setInputValue(slashCommand);
+      inputRef.current?.focus();
+    } else if (actionId === "upload") {
       fileInputRef.current?.click();
-    } else {
-      setInputValue(example);
     }
   };
 
@@ -718,6 +966,11 @@ export default function PlaygroundPage() {
 
       // Convert to base64 and store
       const base64 = await fileToBase64(file);
+      
+      // Store image context for annotation overlay functionality (only for images)
+      if (!file.type.startsWith("video/")) {
+        setCurrentImageContext(base64);
+      }
       
       if (file.type.startsWith("video/")) {
         // Process video
@@ -1481,10 +1734,32 @@ export default function PlaygroundPage() {
               {activeChat?.messages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-full py-20">
                   <h1 className="text-2xl font-semibold mb-2">Playground</h1>
-                  <p className="text-muted-foreground text-center mb-8 max-w-md">
+                  <p className="text-muted-foreground text-center mb-6 max-w-md">
                     Query your visual memories, explore scene graphs, and analyze spatial relationships.
                   </p>
-                  {/* Feature Actions - Monotone List with Examples */}
+                  
+                  {/* Slash Commands Hint */}
+                  <div className="mb-8 text-center">
+                    <p className="text-sm text-muted-foreground mb-2">
+                      Type <kbd className="px-1.5 py-0.5 rounded bg-muted font-mono text-xs">/</kbd> to access commands
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      {SLASH_COMMANDS.slice(0, 6).map((cmd) => (
+                        <button
+                          key={cmd.id}
+                          onClick={() => {
+                            setInputValue(`/${cmd.name} `);
+                            inputRef.current?.focus();
+                          }}
+                          className="px-2 py-1 text-xs rounded-full bg-muted hover:bg-accent transition-colors text-muted-foreground hover:text-foreground"
+                        >
+                          /{cmd.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  
+                  {/* Feature Actions - Now as Slash Commands */}
                   <div className="w-full max-w-md space-y-1">
                     {featureActions.map((action) => (
                       <button
@@ -1500,43 +1775,29 @@ export default function PlaygroundPage() {
                   </div>
                 </div>
               ) : (
-                <div className="space-y-6">
+                <div className="space-y-4">
                   {activeChat?.messages.map((message) => (
-                    <div
+                    <ChatMessage
                       key={message.id}
-                      className={cn("flex gap-4", message.role === "user" ? "justify-end" : "justify-start")}
-                    >
-                      <div
-                        className={cn(
-                          "max-w-[80%] rounded-lg px-4 py-3",
-                          message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted"
-                        )}
-                      >
-                        <p className="text-sm whitespace-pre-wrap">{message.content}</p>
-                      </div>
-                    </div>
+                      role={message.role}
+                      content={message.content}
+                      timestamp={message.timestamp}
+                      showTimestamp={settings.display.showTimestamps}
+                      imageUrl={message.role === "assistant" ? (message.imageContext || currentImageContext || undefined) : undefined}
+                      ocrAnnotations={message.ocrAnnotations}
+                    />
                   ))}
-                  {isLoading && (
-                    <div className="flex gap-4 justify-start">
-                      <div className="bg-muted rounded-lg px-4 py-3">
-                        <div className="flex gap-1">
-                          <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce" />
-                          <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce [animation-delay:0.1s]" />
-                          <div className="w-2 h-2 bg-foreground/30 rounded-full animate-bounce [animation-delay:0.2s]" />
-                        </div>
-                      </div>
-                    </div>
-                  )}
+                  {isLoading && <ChatLoadingIndicator />}
                   <div ref={messagesEndRef} />
                 </div>
               )}
             </div>
           </ScrollArea>
 
-          {/* Input Area - Seamless */}
+          {/* Input Area - With Slash Commands */}
           <div className="p-4 border-t border-border/40">
             <div className="max-w-3xl mx-auto">
-              <div className="flex items-end gap-2">
+              <div className="flex items-end gap-2 relative">
                 <input 
                   type="file" 
                   ref={fileInputRef} 
@@ -1544,6 +1805,15 @@ export default function PlaygroundPage() {
                   accept="image/*,video/*" 
                   onChange={handleFileUpload}
                 />
+                
+                {/* Slash Command Menu */}
+                <SlashCommandMenu
+                  isOpen={showSlashMenu}
+                  onClose={() => setShowSlashMenu(false)}
+                  onSelect={handleSlashCommandSelect}
+                  filterText={inputValue}
+                />
+                
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -1560,21 +1830,44 @@ export default function PlaygroundPage() {
                 </Tooltip>
                 <div className="flex-1 relative">
                   <Input
+                    ref={inputRef}
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      // Don't submit if slash menu is open (let it handle navigation)
+                      if (showSlashMenu && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Tab")) {
+                        return;
+                      }
+                      if (e.key === "Enter" && !e.shiftKey && !showSlashMenu) {
                         e.preventDefault();
                         sendMessage();
                       }
+                      if (e.key === "Escape") {
+                        setShowSlashMenu(false);
+                      }
                     }}
-                    placeholder="Ask about your visual memories..."
+                    placeholder="Ask about your visual memories... (type / for commands)"
                     className="flex-1 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 text-base pr-8"
                   />
                   {!inputValue && (
-                    <kbd className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-[10px] text-muted-foreground/50 font-mono bg-muted px-1.5 py-0.5 rounded">
-                      /
-                    </kbd>
+                    <div className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none flex items-center gap-1">
+                      <kbd className="text-[10px] text-muted-foreground/50 font-mono bg-muted px-1.5 py-0.5 rounded">
+                        /
+                      </kbd>
+                    </div>
+                  )}
+                  {/* Show selected memory indicator */}
+                  {selectedMemoryForCommand && (
+                    <div className="absolute left-0 -top-7 flex items-center gap-1 text-[10px] text-muted-foreground bg-primary/10 px-2 py-1 rounded">
+                      <ImageIcon className="h-3 w-3 text-primary" />
+                      <span className="truncate max-w-[200px]">{selectedMemoryForCommand.content}</span>
+                      <button 
+                        onClick={() => setSelectedMemoryForCommand(null)}
+                        className="ml-1 hover:text-foreground"
+                      >
+                        ×
+                      </button>
+                    </div>
                   )}
                 </div>
                 <Tooltip>
@@ -1711,7 +2004,7 @@ export default function PlaygroundPage() {
                     </div>
                     
                     <div className="flex items-start justify-between gap-1.5 mb-1 pr-6">
-                      <p className="text-xs flex-1 leading-relaxed line-clamp-2">{memory.content}</p>
+                      <p className="text-xs flex-1 leading-relaxed line-clamp-2" title={memory.content}>{memory.content}</p>
                       <span
                         className={cn(
                           "px-1 py-0.5 text-[8px] font-medium rounded uppercase tracking-wide flex-shrink-0",
@@ -1729,16 +2022,20 @@ export default function PlaygroundPage() {
                         <div className="h-1 bg-muted rounded-full overflow-hidden">
                           <div 
                             className="h-full bg-primary/60 rounded-full transition-all"
-                            style={{ width: `${Math.round(memory.score * 100)}%` }}
+                            style={{ width: `${Math.max(Math.round(memory.score * 100), 5)}%` }}
                           />
                         </div>
-                        <span className="text-[9px] text-muted-foreground">
-                          {(memory.score * 100).toFixed(0)}% relevance
+                        <span className="text-[10px] text-muted-foreground/70">
+                          {(memory.score * 100).toFixed(1)}%
                         </span>
                       </div>
                     )}
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                      <span className="truncate max-w-[100px]">{memory.source}</span>
+                    <div className="flex items-center justify-between text-[10px] text-muted-foreground/60">
+                      {memory.source && memory.source !== "unknown" ? (
+                        <span className="truncate max-w-[100px]" title={memory.source}>{memory.source}</span>
+                      ) : (
+                        <span className="font-mono text-muted-foreground/40">{memory.id.slice(0, 8)}...</span>
+                      )}
                       {settings.display.showTimestamps && (
                         <span>{formatRelativeTime(memory.timestamp)}</span>
                       )}
@@ -1758,6 +2055,18 @@ export default function PlaygroundPage() {
         memoryId={selectedMemoryId}
         onDelete={handleMemoryDelete}
         onUpdate={handleMemoryUpdate}
+      />
+      
+      {/* Memory Picker for Slash Commands */}
+      <MemoryPicker
+        isOpen={showMemoryPicker}
+        onClose={() => {
+          setShowMemoryPicker(false);
+          setPendingCommand(null);
+        }}
+        onSelect={handleMemorySelectForCommand}
+        memories={memoriesForCommands}
+        command={pendingCommand}
       />
     </div>
   );
