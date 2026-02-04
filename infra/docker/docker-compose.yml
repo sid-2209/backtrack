@@ -97,8 +97,9 @@ services:
     healthcheck:
       test: [ "CMD", "curl", "-f", "http://localhost:8001/health" ]
       interval: 30s
-      timeout: 10s
-      retries: 3
+      timeout: 30s
+      retries: 5
+      start_period: 120s
     networks:
       - backtrack
 
@@ -138,6 +139,11 @@ services:
       INGESTION_MINIO_SECURE: "false"
       INGESTION_EMBEDDING_SERVICE_URL: http://embedding-service:8001
       INGESTION_SCENE_GRAPH_SERVICE_URL: http://scene-graph-service:8002
+      # VLM Description Generation (Enterprise Feature)
+      INGESTION_VLM_API_KEY: ${FIREWORKS_API_KEY:-}
+      # Use Qwen3-VL-235B - the best available VLM on Fireworks.ai
+      INGESTION_VLM_MODEL: ${VLM_MODEL:-accounts/fireworks/models/qwen3-vl-235b-a22b-instruct}
+      INGESTION_GENERATE_DESCRIPTIONS: "true"
     ports:
       - "8003:8003"
     depends_on:

@@ -10,6 +10,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -42,11 +43,18 @@ import {
   RotateCcw,
   HelpCircle,
   RefreshCw,
-  GripVertical,
+  AlertCircle,
+  Loader2,
+  Wifi,
+  WifiOff,
+  Info,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { useUserStore, useThemeStore, useCommandPaletteStore } from "@/lib/store";
+import { playgroundAPI, fileToBase64, MemoryResult as ApiMemoryResult } from "@/lib/playground-api";
+import { vlmChat, VLM_MODELS, buildBacktrackSystemPrompt, buildMessagesWithMemoryImages, formatUserMessage, type VLMChatMessage, type BacktrackMemoryContext } from "@/lib/vlm-chat";
+import { MemoryDetailModal } from "@/components/memory-detail-modal";
 
 // Types
 interface Attachment {
@@ -76,6 +84,8 @@ interface Memory {
   source: string;
   timestamp: Date;
   type: "visual" | "semantic" | "spatial" | "temporal";
+  score?: number;
+  thumbnailUrl?: string;
 }
 
 // Feature actions with inline examples (per research doc Section 6.3)
@@ -92,7 +102,8 @@ const featureActions = [
 const defaultSettings = {
   embedding: { objectConfidence: 0.3, maxObjects: 50, useFp16: true },
   sceneGraph: { minConfidence: 0.3, extractText: true },
-  query: { defaultLimit: 20, scoreThreshold: 0.3, vectorWeight: 0.6, graphWeight: 0.4 },
+  // NOTE: Lower scoreThreshold to 0.01 - SigLIP cross-modal similarities are typically low (0.05-0.15)
+  query: { defaultLimit: 20, scoreThreshold: 0.01, vectorWeight: 0.6, graphWeight: 0.4 },
   attention: { saliencyTopK: 5, heatmapResolution: 384 },
   video: { keyframeInterval: 2.0, maxKeyframes: 500, sceneThreshold: 30.0 },
   display: { showTimestamps: true, showConfidenceScores: true },
@@ -204,22 +215,19 @@ export default function PlaygroundPage() {
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<"chats" | "settings">("chats");
-  const [memories] = useState<Memory[]>([
-    {
-      id: "1",
-      content: "Person detected near front door",
-      source: "security_cam_01",
-      timestamp: new Date(Date.now() - 3600000),
-      type: "visual",
-    },
-    {
-      id: "2",
-      content: "Car parked in driveway",
-      source: "security_cam_02",
-      timestamp: new Date(Date.now() - 7200000),
-      type: "spatial",
-    },
-  ]);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [isLoadingMemories, setIsLoadingMemories] = useState(false);
+  const [connectionStatus, setConnectionStatus] = useState<"connected" | "disconnected" | "checking">("checking");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  
+  // Memory modal state
+  const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
+  const [isMemoryModalOpen, setIsMemoryModalOpen] = useState(false);
+  
+  // VLM state - API key loaded from environment variable only
+  const [vlmApiKey, setVlmApiKey] = useState<string>(process.env.NEXT_PUBLIC_FIREWORKS_API_KEY || "");
+  const [selectedVlmModel, setSelectedVlmModel] = useState<string>(VLM_MODELS.QWEN3_VL_235B);
+  const [useVlm, setUseVlm] = useState(true);
 
   // Settings state (per research doc Section 5)
   const [settings, setSettings] = useState(defaultSettings);
@@ -286,6 +294,73 @@ export default function PlaygroundPage() {
     localStorage.setItem("backtrack_playground_settings", JSON.stringify(settings));
   }, [settings]);
 
+  // Check backend connection on mount
+  useEffect(() => {
+    const checkConnection = async () => {
+      setConnectionStatus("checking");
+      try {
+        await playgroundAPI.checkHealth();
+        setConnectionStatus("connected");
+        setErrorMessage(null);
+      } catch (error) {
+        console.error("Backend connection failed:", error);
+        setConnectionStatus("disconnected");
+        setErrorMessage("Unable to connect to Backtrack backend. Some features may be unavailable.");
+      }
+    };
+    
+    checkConnection();
+    // Re-check every 30 seconds
+    const interval = setInterval(checkConnection, 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Load memories from backend on mount and when connection established
+  useEffect(() => {
+    const loadMemories = async () => {
+      if (connectionStatus !== "connected") return;
+      
+      setIsLoadingMemories(true);
+      try {
+        const response = await playgroundAPI.queryText({
+          query: "*", // Get all recent memories
+          limit: 20,
+          scoreThreshold: 0,
+        });
+        
+        const loadedMemories: Memory[] = response.results.map((m: ApiMemoryResult) => ({
+          id: m.memory_id,
+          content: m.content || "Visual memory",
+          source: (m.metadata?.source as string) || "unknown",
+          timestamp: new Date(m.created_at || Date.now()),
+          type: inferMemoryType(m),
+          score: m.score,
+          thumbnailUrl: m.thumbnail_url,
+        }));
+        
+        setMemories(loadedMemories);
+      } catch (error) {
+        console.error("Failed to load memories:", error);
+        // Don't show error for empty results
+      } finally {
+        setIsLoadingMemories(false);
+      }
+    };
+
+    loadMemories();
+  }, [connectionStatus]);
+
+  // Helper to infer memory type from API result
+  const inferMemoryType = (m: ApiMemoryResult): "visual" | "semantic" | "spatial" | "temporal" => {
+    if (m.scene_graph && m.scene_graph.metadata?.total_relationships && m.scene_graph.metadata.total_relationships > 0) {
+      return "spatial";
+    }
+    if (m.metadata?.type === "video" || m.metadata?.type === "frame") {
+      return "temporal";
+    }
+    return "visual";
+  };
+
   // Scroll to bottom when messages change
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -344,6 +419,34 @@ export default function PlaygroundPage() {
     );
   };
 
+  // Open memory detail modal
+  const openMemoryDetail = (memoryId: string) => {
+    setSelectedMemoryId(memoryId);
+    setIsMemoryModalOpen(true);
+  };
+
+  // Close memory detail modal
+  const closeMemoryDetail = () => {
+    setIsMemoryModalOpen(false);
+    setSelectedMemoryId(null);
+  };
+
+  // Handle memory delete from modal
+  const handleMemoryDelete = (memoryId: string) => {
+    setMemories((prev) => prev.filter((m) => m.id !== memoryId));
+  };
+
+  // Handle memory update from modal
+  const handleMemoryUpdate = (memoryId: string, updates: { content?: string }) => {
+    if (updates.content) {
+      setMemories((prev) =>
+        prev.map((m) =>
+          m.id === memoryId ? { ...m, content: updates.content! } : m
+        )
+      );
+    }
+  };
+
   // Send message
   const sendMessage = useCallback(async () => {
     if (!inputValue.trim() || isLoading || !activeChat) return;
@@ -372,13 +475,182 @@ export default function PlaygroundPage() {
 
     setInputValue("");
     setIsLoading(true);
+    setErrorMessage(null);
 
-    setTimeout(() => {
+    try {
+      // Query memories based on user input
+      let queryResponse;
+      let relevantMemories: Memory[] = [];
+      
+      try {
+        queryResponse = await playgroundAPI.queryText({
+          query: inputValue,
+          limit: settings.query.defaultLimit,
+          scoreThreshold: settings.query.scoreThreshold,
+          includeSceneGraph: true,
+        });
+
+        // Update memories sidebar with relevant results
+        if (queryResponse.results.length > 0) {
+          relevantMemories = queryResponse.results.map((m: ApiMemoryResult) => ({
+            id: m.memory_id,
+            content: m.content || "Visual memory",
+            source: (m.metadata?.source as string) || "query_result",
+            timestamp: new Date(m.created_at || Date.now()),
+            type: inferMemoryType(m),
+            score: m.score,
+            thumbnailUrl: m.thumbnail_url,
+          }));
+          setMemories(relevantMemories);
+        }
+      } catch (queryError) {
+        console.warn("Memory query failed, continuing with VLM only:", queryError);
+      }
+
+      // Use VLM for intelligent response
+      if (useVlm && vlmApiKey) {
+        // Set the API key
+        vlmChat.setApiKey(vlmApiKey);
+
+        // Build memory context for VLM
+        const memoryContext: BacktrackMemoryContext[] = relevantMemories.map((m) => ({
+          id: m.id,
+          content: m.content,
+          type: m.type,
+          score: m.score,
+        }));
+
+        // ENTERPRISE FEATURE: Fetch actual images for VLM analysis
+        // This ensures the VLM can actually see the retrieved memories
+        const memoryImages: Array<{ id: string; dataUri: string; content: string }> = [];
+        
+        // Fetch images for top 3 relevant memories (to keep context manageable)
+        const topMemories = relevantMemories.slice(0, 3);
+        for (const memory of topMemories) {
+          try {
+            const imageData = await playgroundAPI.getMemoryImageBase64(memory.id, "384");
+            memoryImages.push({
+              id: memory.id,
+              dataUri: imageData.data_uri,
+              content: memory.content,
+            });
+          } catch (imgErr) {
+            console.warn(`Failed to fetch image for memory ${memory.id}:`, imgErr);
+          }
+        }
+
+        // Build VLM messages with actual images
+        const conversationHistory = activeChat.messages.slice(-6).map((msg) => ({
+          role: msg.role as "user" | "assistant",
+          content: msg.content,
+        }));
+
+        let vlmMessages: VLMChatMessage[];
+        
+        if (memoryImages.length > 0) {
+          // Use enterprise method with actual images
+          vlmMessages = buildMessagesWithMemoryImages(
+            buildBacktrackSystemPrompt(memoryContext),
+            conversationHistory,
+            inputValue,
+            memoryImages
+          );
+        } else {
+          // Fallback to text-only
+          vlmMessages = [
+            {
+              role: "system",
+              content: buildBacktrackSystemPrompt(memoryContext),
+            },
+            ...conversationHistory,
+            formatUserMessage(inputValue),
+          ];
+        }
+
+        // Call VLM
+        const vlmResponse = await vlmChat.chat(vlmMessages, {
+          model: selectedVlmModel,
+          maxTokens: 2048,
+          temperature: 0.7,
+        });
+
+        const vlmContent = vlmResponse.choices[0]?.message?.content || "No response generated.";
+
+        // Add memory context info if available
+        let responseContent = vlmContent;
+        if (relevantMemories.length > 0 && !responseContent.includes("memor")) {
+          responseContent += `\n\n---\n📚 *${relevantMemories.length} related memories found. See the right sidebar for details.*`;
+        }
+
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: responseContent,
+          timestamp: new Date(),
+        };
+
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === activeChatId
+              ? { ...c, messages: [...c.messages, assistantMessage] }
+              : c
+          )
+        );
+      } else {
+        // Fallback: Use simple query-based response (no VLM)
+        let responseContent = "";
+        
+        if (queryResponse && queryResponse.results.length > 0) {
+          responseContent = `Found ${queryResponse.results.length} relevant memories matching your query.\n\n`;
+          
+          const topResults = queryResponse.results.slice(0, 3);
+          topResults.forEach((result: ApiMemoryResult, index: number) => {
+            responseContent += `**${index + 1}. ${result.content || "Visual memory"}**\n`;
+            responseContent += `   - Relevance: ${((result.score || 0) * 100).toFixed(1)}%\n`;
+            if (result.scene_graph?.metadata?.total_objects) {
+              responseContent += `   - Objects detected: ${result.scene_graph.metadata.total_objects}\n`;
+            }
+            if (result.scene_graph?.metadata?.primary_objects) {
+              responseContent += `   - Primary objects: ${result.scene_graph.metadata.primary_objects.join(", ")}\n`;
+            }
+            responseContent += "\n";
+          });
+
+          responseContent += `Query completed in ${queryResponse.query_time_ms}ms. `;
+          responseContent += "You can click on any memory in the right sidebar to explore its scene graph.";
+        } else {
+          responseContent = "I couldn't find any memories matching your query. Try:\n";
+          responseContent += "- Using different keywords\n";
+          responseContent += "- Uploading an image first to create memories\n";
+          responseContent += "- Asking about objects or scenes in your stored images\n\n";
+          responseContent += "*Tip: Enable VLM mode in settings for intelligent conversations.*";
+        }
+
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: responseContent,
+          timestamp: new Date(),
+        };
+
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === activeChatId
+              ? { ...c, messages: [...c.messages, assistantMessage] }
+              : c
+          )
+        );
+      }
+    } catch (error) {
+      console.error("Query failed:", error);
+      
+      const errorMsg = error instanceof Error ? error.message : "Query failed";
+      setErrorMessage(errorMsg);
+      
       const assistantMessage: Message = {
         id: (Date.now() + 1).toString(),
         role: "assistant",
-        content:
-          "I've analyzed your request. Based on the visual memories I have access to, I can help you explore the scene graph, find specific objects, or understand spatial relationships between elements in your video data.",
+        content: `Sorry, I encountered an error while processing your request: ${errorMsg}\n\nPlease check your backend connection and try again.`,
         timestamp: new Date(),
       };
 
@@ -389,9 +661,10 @@ export default function PlaygroundPage() {
             : c
         )
       );
+    } finally {
       setIsLoading(false);
-    }, 1500);
-  }, [inputValue, isLoading, activeChat, activeChatId]);
+    }
+  }, [inputValue, isLoading, activeChat, activeChatId, settings.query.defaultLimit, settings.query.scoreThreshold, inferMemoryType]);
 
   // Handle feature action
   const handleFeatureAction = (actionId: string, example: string) => {
@@ -399,6 +672,146 @@ export default function PlaygroundPage() {
       fileInputRef.current?.click();
     } else {
       setInputValue(example);
+    }
+  };
+
+  // Handle file upload
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    // Validate file type
+    const validTypes = ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"];
+    if (!validTypes.includes(file.type)) {
+      setErrorMessage("Invalid file type. Please upload an image (JPEG, PNG, GIF, WebP) or video (MP4, WebM).");
+      return;
+    }
+
+    setIsLoading(true);
+    setErrorMessage(null);
+
+    try {
+      // Add user message about upload
+      const userMessage: Message = {
+        id: Date.now().toString(),
+        role: "user",
+        content: `Uploading and analyzing: ${file.name}`,
+        attachments: [{
+          type: file.type.startsWith("video/") ? "video" : "image",
+          url: URL.createObjectURL(file),
+          name: file.name,
+        }],
+        timestamp: new Date(),
+      };
+
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === activeChatId
+            ? {
+                ...c,
+                messages: [...c.messages, userMessage],
+                name: c.messages.length === 0 ? `Analyzing: ${file.name}` : c.name,
+              }
+            : c
+        )
+      );
+
+      // Convert to base64 and store
+      const base64 = await fileToBase64(file);
+      
+      if (file.type.startsWith("video/")) {
+        // Process video
+        const result = await playgroundAPI.processVideo({
+          file,
+          content: `Uploaded from playground: ${file.name}`,
+          extractKeyframes: true,
+          keyframeIntervalSec: settings.video.keyframeInterval,
+        });
+
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: `Video processed successfully!\n\n` +
+            `- **Video ID**: ${result.video_id}\n` +
+            `- **Duration**: ${result.duration_sec.toFixed(1)} seconds\n` +
+            `- **Keyframes extracted**: ${result.keyframes.length}\n` +
+            `- **Scene changes detected**: ${result.scene_changes.length}\n\n` +
+            `You can now query moments from this video using natural language.`,
+          timestamp: new Date(),
+        };
+
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === activeChatId
+              ? { ...c, messages: [...c.messages, assistantMessage] }
+              : c
+          )
+        );
+      } else {
+        // Store image memory
+        const result = await playgroundAPI.storeMemory({
+          imageBase64: base64,
+          content: `Uploaded from playground: ${file.name}`,
+          generateSceneGraph: settings.sceneGraph.minConfidence > 0,
+        });
+
+        // Add to memories
+        const newMemory: Memory = {
+          id: result.memory_id,
+          content: file.name,
+          source: "playground_upload",
+          timestamp: new Date(),
+          type: result.scene_graph ? "spatial" : "visual",
+        };
+        setMemories((prev) => [newMemory, ...prev]);
+
+        const assistantMessage: Message = {
+          id: (Date.now() + 1).toString(),
+          role: "assistant",
+          content: `Image stored successfully!\n\n` +
+            `- **Memory ID**: ${result.memory_id}\n` +
+            `- **Embedding**: Generated (${result.embedding_generated ? "✓" : "pending"})\n` +
+            (result.scene_graph
+              ? `- **Scene Graph**: ${result.scene_graph.metadata?.total_objects || 0} objects, ${result.scene_graph.metadata?.total_relationships || 0} relationships\n`
+              : "") +
+            `- **Processing time**: ${result.processing_time_ms}ms\n\n` +
+            `You can now search for this image using natural language queries.`,
+          timestamp: new Date(),
+        };
+
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === activeChatId
+              ? { ...c, messages: [...c.messages, assistantMessage] }
+              : c
+          )
+        );
+      }
+    } catch (error) {
+      console.error("Upload failed:", error);
+      const errorMsg = error instanceof Error ? error.message : "Upload failed";
+      setErrorMessage(errorMsg);
+
+      const assistantMessage: Message = {
+        id: (Date.now() + 1).toString(),
+        role: "assistant",
+        content: `Failed to process the file: ${errorMsg}\n\nPlease check your backend connection and try again.`,
+        timestamp: new Date(),
+      };
+
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === activeChatId
+            ? { ...c, messages: [...c.messages, assistantMessage] }
+            : c
+        )
+      );
+    } finally {
+      setIsLoading(false);
+      // Reset file input
+      if (fileInputRef.current) {
+        fileInputRef.current.value = "";
+      }
     }
   };
 
@@ -445,11 +858,95 @@ export default function PlaygroundPage() {
     setSettings(defaultSettings);
   };
 
+  // Refresh memories from backend
+  const refreshMemories = async () => {
+    setIsLoadingMemories(true);
+    try {
+      const response = await playgroundAPI.queryText({
+        query: "*",
+        limit: 20,
+        scoreThreshold: 0,
+      });
+      
+      const loadedMemories: Memory[] = response.results.map((m: ApiMemoryResult) => ({
+        id: m.memory_id,
+        content: m.content || "Visual memory",
+        source: (m.metadata?.source as string) || "unknown",
+        timestamp: new Date(m.created_at || Date.now()),
+        type: inferMemoryType(m),
+        score: m.score,
+        thumbnailUrl: m.thumbnail_url,
+      }));
+      
+      setMemories(loadedMemories);
+      setErrorMessage(null);
+    } catch (error) {
+      console.error("Failed to refresh memories:", error);
+      setErrorMessage("Failed to refresh memories");
+    } finally {
+      setIsLoadingMemories(false);
+    }
+  };
+
   return (
     <div className="flex flex-col h-screen bg-background">
+      {/* Connection status banner */}
+      {connectionStatus === "disconnected" && (
+        <div className="bg-destructive/10 border-b border-destructive/20 px-4 py-2 flex items-center gap-2 text-sm">
+          <WifiOff className="h-4 w-4 text-destructive" />
+          <span className="text-destructive">Backend disconnected. Some features may be unavailable.</span>
+          <button 
+            onClick={() => window.location.reload()} 
+            className="ml-auto text-xs text-destructive hover:underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      
+      {/* Error message banner */}
+      {errorMessage && connectionStatus !== "disconnected" && (
+        <div className="bg-amber-500/10 border-b border-amber-500/20 px-4 py-2 flex items-center gap-2 text-sm">
+          <AlertCircle className="h-4 w-4 text-amber-600" />
+          <span className="text-amber-700 dark:text-amber-400">{errorMessage}</span>
+          <button 
+            onClick={() => setErrorMessage(null)} 
+            className="ml-auto text-xs text-amber-600 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Header */}
       <header className="h-11 border-b border-border/40 bg-background/95 backdrop-blur-sm flex items-center justify-between px-4 flex-shrink-0">
-        <div />
+        {/* Connection indicator */}
+        <div className="flex items-center gap-2">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <div className={cn(
+                "flex items-center gap-1.5 px-2 py-1 rounded text-xs",
+                connectionStatus === "connected" && "text-green-600 bg-green-500/10",
+                connectionStatus === "disconnected" && "text-destructive bg-destructive/10",
+                connectionStatus === "checking" && "text-muted-foreground bg-muted"
+              )}>
+                {connectionStatus === "connected" && <Wifi className="h-3 w-3" />}
+                {connectionStatus === "disconnected" && <WifiOff className="h-3 w-3" />}
+                {connectionStatus === "checking" && <Loader2 className="h-3 w-3 animate-spin" />}
+                <span className="hidden sm:inline">
+                  {connectionStatus === "connected" && "Connected"}
+                  {connectionStatus === "disconnected" && "Disconnected"}
+                  {connectionStatus === "checking" && "Connecting..."}
+                </span>
+              </div>
+            </TooltipTrigger>
+            <TooltipContent>
+              {connectionStatus === "connected" && "Connected to Backtrack backend"}
+              {connectionStatus === "disconnected" && "Unable to connect to backend"}
+              {connectionStatus === "checking" && "Checking backend connection..."}
+            </TooltipContent>
+          </Tooltip>
+        </div>
         <div className="flex items-center gap-2">
           <button
             onClick={openCommandPalette}
@@ -476,21 +973,21 @@ export default function PlaygroundPage() {
                     <button className="text-xs text-muted-foreground hover:text-foreground">Mark all read</button>
                   </div>
                   <div className="max-h-64 overflow-y-auto">
-                    <div className="px-3 py-2 hover:bg-accent transition-colors cursor-pointer">
-                      <p className="text-sm">New memory stored from security_cam_01</p>
-                      <p className="text-xs text-muted-foreground">2 minutes ago</p>
-                    </div>
-                    <div className="px-3 py-2 hover:bg-accent transition-colors cursor-pointer">
-                      <p className="text-sm">Video processing complete</p>
-                      <p className="text-xs text-muted-foreground">1 hour ago</p>
-                    </div>
-                    <div className="px-3 py-2 hover:bg-accent transition-colors cursor-pointer">
-                      <p className="text-sm">Scene graph updated with 15 new relationships</p>
-                      <p className="text-xs text-muted-foreground">3 hours ago</p>
-                    </div>
+                    {memories.length === 0 ? (
+                      <div className="px-3 py-4 text-center text-sm text-muted-foreground">
+                        No recent notifications
+                      </div>
+                    ) : (
+                      memories.slice(0, 3).map((memory) => (
+                        <div key={memory.id} className="px-3 py-2 hover:bg-accent transition-colors cursor-pointer">
+                          <p className="text-sm">Memory stored: {memory.content}</p>
+                          <p className="text-xs text-muted-foreground">{formatRelativeTime(memory.timestamp)}</p>
+                        </div>
+                      ))
+                    )}
                   </div>
                   <div className="px-3 py-2 border-t border-border">
-                    <Link href="/notifications" className="text-xs text-primary hover:underline">View all notifications</Link>
+                    <Link href="/memories" className="text-xs text-primary hover:underline">View all memories</Link>
                   </div>
                 </div>
               </>
@@ -899,6 +1396,74 @@ export default function PlaygroundPage() {
                   </div>
                 </div>
 
+                {/* VLM Settings */}
+                <div className="space-y-2.5">
+                  <h3 className="text-[10px] font-medium uppercase text-muted-foreground tracking-wider flex items-center gap-1.5">
+                    <Sparkles className="h-3 w-3" />
+                    VLM (AI Chat)
+                  </h3>
+                  <div className="space-y-2">
+                    <SettingToggle
+                      label="Enable VLM"
+                      tooltip="Use Fireworks.ai Vision Language Model for intelligent chat responses. When disabled, only memory search results are shown."
+                      checked={useVlm}
+                      onCheckedChange={setUseVlm}
+                    />
+                    {useVlm && (
+                      <>
+                        <div>
+                          <div className="flex items-center gap-1 mb-1.5">
+                            <span className="text-xs text-muted-foreground">Model</span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button className="text-muted-foreground/50 hover:text-muted-foreground transition-colors">
+                                  <HelpCircle className="h-3 w-3" />
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent side="right" className="max-w-[240px] text-[10px] leading-relaxed">
+                                Choose the VLM model. Larger models provide better quality but may be slower and more expensive.
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
+                          <select
+                            value={selectedVlmModel}
+                            onChange={(e) => setSelectedVlmModel(e.target.value)}
+                            className="w-full h-7 px-2 text-xs rounded border border-input bg-background"
+                          >
+                            <option value={VLM_MODELS.QWEN3_VL_235B}>Qwen3 VL 235B (Best)</option>
+                            <option value={VLM_MODELS.LLAMA4_MAVERICK}>Llama 4 Maverick (1M ctx)</option>
+                            <option value={VLM_MODELS.QWEN2_5_VL_72B}>Qwen2.5 VL 72B</option>
+                            <option value={VLM_MODELS.LLAMA_3_2_90B_VISION}>Llama 3.2 90B Vision</option>
+                            <option value={VLM_MODELS.QWEN3_VL_32B}>Qwen3 VL 32B (Fast)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-1 mb-1.5">
+                            <span className="text-xs text-muted-foreground">API Key</span>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <button className="text-muted-foreground/50 hover:text-muted-foreground transition-colors">
+                                  <HelpCircle className="h-3 w-3" />
+                                </button>
+                              </TooltipTrigger>
+                              <TooltipContent side="right" className="max-w-[240px] text-[10px] leading-relaxed">
+                                Your Fireworks.ai API key. Get one at fireworks.ai/api-keys
+                              </TooltipContent>
+                            </Tooltip>
+                          </div>
+                          <Input
+                            type="password"
+                            value={vlmApiKey}
+                            onChange={(e) => setVlmApiKey(e.target.value)}
+                            placeholder="fw_..."
+                            className="h-7 text-xs"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
                 {/* Reset Button */}
                 <Button variant="outline" size="sm" className="w-full h-7 text-xs" onClick={resetSettings}>
                   <RotateCcw className="h-3 w-3 mr-1.5" />
@@ -972,7 +1537,13 @@ export default function PlaygroundPage() {
           <div className="p-4 border-t border-border/40">
             <div className="max-w-3xl mx-auto">
               <div className="flex items-end gap-2">
-                <input type="file" ref={fileInputRef} className="hidden" accept="image/*,video/*" multiple />
+                <input 
+                  type="file" 
+                  ref={fileInputRef} 
+                  className="hidden" 
+                  accept="image/*,video/*" 
+                  onChange={handleFileUpload}
+                />
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
@@ -980,6 +1551,7 @@ export default function PlaygroundPage() {
                       size="icon"
                       className="flex-shrink-0 text-muted-foreground hover:text-foreground"
                       onClick={() => fileInputRef.current?.click()}
+                      disabled={isLoading || connectionStatus === "disconnected"}
                     >
                       <ImageIcon className="h-5 w-5" />
                     </Button>
@@ -1033,10 +1605,19 @@ export default function PlaygroundPage() {
             )}
           />
           <div className="px-2.5 py-2 border-b flex items-center justify-between">
-            <h2 className="text-xs font-medium text-muted-foreground">Recent Memories</h2>
+            <h2 className="text-xs font-medium text-muted-foreground">
+              {isLoadingMemories ? "Loading..." : `Memories (${memories.length})`}
+            </h2>
             <Tooltip>
               <TooltipTrigger asChild>
-                <button className="p-0.5 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-foreground">
+                <button 
+                  onClick={refreshMemories}
+                  disabled={isLoadingMemories || connectionStatus === "disconnected"}
+                  className={cn(
+                    "p-0.5 rounded hover:bg-accent transition-colors text-muted-foreground hover:text-foreground",
+                    isLoadingMemories && "animate-spin"
+                  )}
+                >
                   <RefreshCw className="h-3 w-3" />
                 </button>
               </TooltipTrigger>
@@ -1045,22 +1626,92 @@ export default function PlaygroundPage() {
           </div>
           <ScrollArea className="flex-1">
             <div className="p-2 space-y-1.5">
-              {memories.length === 0 ? (
+              {isLoadingMemories ? (
+                <div className="flex flex-col items-center justify-center py-6">
+                  <Loader2 className="h-6 w-6 text-muted-foreground animate-spin mb-2" />
+                  <p className="text-xs text-muted-foreground">Loading memories...</p>
+                </div>
+              ) : connectionStatus === "disconnected" ? (
+                <div className="flex flex-col items-center justify-center py-6 text-center">
+                  <div className="w-10 h-10 rounded-full bg-destructive/10 flex items-center justify-center mb-2">
+                    <WifiOff className="h-5 w-5 text-destructive" />
+                  </div>
+                  <p className="text-xs text-muted-foreground mb-0.5">Backend disconnected</p>
+                  <p className="text-[10px] text-muted-foreground/60">Unable to load memories</p>
+                </div>
+              ) : memories.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-6 text-center">
                   <div className="w-10 h-10 rounded-full bg-muted flex items-center justify-center mb-2">
                     <Eye className="h-5 w-5 text-muted-foreground" />
                   </div>
-                  <p className="text-xs text-muted-foreground mb-0.5">No memories saved yet</p>
-                  <p className="text-[10px] text-muted-foreground/60">Upload images or videos to create visual memories</p>
+                  <p className="text-xs text-muted-foreground mb-0.5">No memories yet</p>
+                  <p className="text-[10px] text-muted-foreground/60">Upload images to create memories</p>
+                  <Button 
+                    variant="outline" 
+                    size="sm" 
+                    className="mt-3 text-xs h-7"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload className="h-3 w-3 mr-1.5" />
+                    Upload Image
+                  </Button>
                 </div>
               ) : (
                 memories.map((memory) => (
                   <div
                     key={memory.id}
-                    className="p-2 rounded-md bg-background border hover:border-primary/50 transition-colors cursor-pointer group"
+                    className="p-2 rounded-md bg-background border hover:border-primary/50 transition-colors cursor-pointer group relative"
+                    onClick={() => openMemoryDetail(memory.id)}
                   >
-                    <div className="flex items-start justify-between gap-1.5 mb-1">
-                      <p className="text-xs flex-1 leading-relaxed">{memory.content}</p>
+                    {/* Three-dot menu */}
+                    <div className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+                          <button className="p-1 rounded hover:bg-accent transition-colors">
+                            <MoreHorizontal className="h-3 w-3 text-muted-foreground" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-36">
+                          <DropdownMenuItem
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openMemoryDetail(memory.id);
+                            }}
+                          >
+                            <Info className="h-3.5 w-3.5 mr-2" />
+                            <span className="text-xs">View Details</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openMemoryDetail(memory.id);
+                            }}
+                          >
+                            <Pencil className="h-3.5 w-3.5 mr-2" />
+                            <span className="text-xs">Edit</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              try {
+                                await playgroundAPI.deleteMemory(memory.id);
+                                handleMemoryDelete(memory.id);
+                              } catch (err) {
+                                console.error("Failed to delete memory:", err);
+                              }
+                            }}
+                            className="text-destructive focus:text-destructive"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 mr-2" />
+                            <span className="text-xs">Delete</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                    
+                    <div className="flex items-start justify-between gap-1.5 mb-1 pr-6">
+                      <p className="text-xs flex-1 leading-relaxed line-clamp-2">{memory.content}</p>
                       <span
                         className={cn(
                           "px-1 py-0.5 text-[8px] font-medium rounded uppercase tracking-wide flex-shrink-0",
@@ -1073,9 +1724,24 @@ export default function PlaygroundPage() {
                         {memory.type}
                       </span>
                     </div>
+                    {settings.display.showConfidenceScores && memory.score !== undefined && (
+                      <div className="mb-1">
+                        <div className="h-1 bg-muted rounded-full overflow-hidden">
+                          <div 
+                            className="h-full bg-primary/60 rounded-full transition-all"
+                            style={{ width: `${Math.round(memory.score * 100)}%` }}
+                          />
+                        </div>
+                        <span className="text-[9px] text-muted-foreground">
+                          {(memory.score * 100).toFixed(0)}% relevance
+                        </span>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                       <span className="truncate max-w-[100px]">{memory.source}</span>
-                      <span>{formatRelativeTime(memory.timestamp)}</span>
+                      {settings.display.showTimestamps && (
+                        <span>{formatRelativeTime(memory.timestamp)}</span>
+                      )}
                     </div>
                   </div>
                 ))
@@ -1084,6 +1750,15 @@ export default function PlaygroundPage() {
           </ScrollArea>
         </div>
       </div>
+      
+      {/* Memory Detail Modal */}
+      <MemoryDetailModal
+        isOpen={isMemoryModalOpen}
+        onClose={closeMemoryDetail}
+        memoryId={selectedMemoryId}
+        onDelete={handleMemoryDelete}
+        onUpdate={handleMemoryUpdate}
+      />
     </div>
   );
 }

@@ -18,6 +18,7 @@ dependencies = [
     "opentelemetry-sdk>=1.22.0",
     "opentelemetry-instrumentation-fastapi>=0.43b0",
     "structlog>=24.1.0",
+    "protobuf>=4.25.0",
 ]
 
 [project.optional-dependencies]

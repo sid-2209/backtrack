@@ -10,9 +10,10 @@ RUN apt-get update && apt-get install -y \
 # Install uv for fast package management
 RUN pip install uv
 
-# Copy project files
-COPY pyproject.toml ./
-COPY main.py ./
+# Copy project files (paths relative to build context which is project root)
+COPY apps/lifecycle-manager/pyproject.toml apps/lifecycle-manager/README.md ./
+COPY apps/lifecycle-manager/main.py ./
+COPY apps/lifecycle-manager/backtrack_lifecycle ./backtrack_lifecycle
 
 # Install dependencies
 RUN uv pip install --system -e .

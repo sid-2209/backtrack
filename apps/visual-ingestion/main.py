@@ -55,6 +55,12 @@ class Settings(BaseSettings):
     embedding_service_url: str = "http://localhost:8001"
     scene_graph_service_url: str = "http://localhost:8002"
     
+    # VLM Description Service (Fireworks.ai)
+    vlm_api_url: str = "https://api.fireworks.ai/inference/v1"
+    vlm_api_key: str = ""  # Set via INGESTION_VLM_API_KEY
+    vlm_model: str = "accounts/fireworks/models/qwen3-vl-235b-a22b-instruct"  # Best available VLM
+    generate_descriptions: bool = True  # Enable VLM description generation
+    
     # Database
     database_url: str = "postgresql+asyncpg://backtrack:backtrack_dev@localhost:5433/backtrack"
     
@@ -78,6 +84,7 @@ class IngestRequest(BaseModel):
     content: Optional[str] = None
     metadata: Optional[dict] = None
     generate_scene_graph: bool = True
+    generate_description: bool = True  # NEW: Generate VLM visual description
 
 
 class IngestResponse(BaseModel):
@@ -88,6 +95,9 @@ class IngestResponse(BaseModel):
     scene_graph_generated: bool
     object_count: int
     processing_time_ms: int
+    description: Optional[str] = None  # NEW: VLM-generated visual description
+    detected_objects: Optional[list[str]] = None  # NEW: List of detected object labels
+    scene_graph: Optional[dict] = None  # NEW: Scene graph summary
 
 
 class IngestionStatus(BaseModel):
@@ -262,6 +272,98 @@ async def call_scene_graph_service(image_bytes: bytes, memory_id: str) -> dict:
     return response.json()
 
 
+async def generate_vlm_description(image_bytes: bytes, detected_objects: list[str] = None) -> str:
+    """
+    Generate a rich visual description using VLM.
+    
+    This creates enterprise-grade visual memory content that enables:
+    - Accurate text-based retrieval
+    - Rich context for downstream VLM queries
+    - Semantic understanding of visual content
+    
+    NOTE: Fireworks.ai VLMs only support: png, jpg, jpeg, gif, bmp, tiff, ppm
+    WebP is NOT supported, so we convert to JPEG before sending.
+    """
+    if not settings.vlm_api_key:
+        logger.warning("VLM API key not configured, skipping description generation")
+        return None
+    
+    # Convert image to JPEG for VLM compatibility (Fireworks doesn't support WebP!)
+    try:
+        img = Image.open(BytesIO(image_bytes))
+        if img.mode in ("RGBA", "P"):
+            img = img.convert("RGB")
+        jpeg_buffer = BytesIO()
+        img.save(jpeg_buffer, format="JPEG", quality=90)
+        jpeg_bytes = jpeg_buffer.getvalue()
+        logger.debug("Converted image to JPEG for VLM", original_size=len(image_bytes), jpeg_size=len(jpeg_bytes))
+    except Exception as e:
+        logger.warning("Failed to convert image to JPEG, using original", error=str(e))
+        jpeg_bytes = image_bytes
+    
+    client = await get_http_client()
+    
+    # Build context-aware prompt
+    object_context = ""
+    if detected_objects and len(detected_objects) > 0:
+        object_context = f"\nDetected objects in scene: {', '.join(detected_objects[:10])}"
+    
+    prompt = f"""Analyze this image and provide a comprehensive visual description for a memory retrieval system.
+
+Include:
+1. **Main subjects**: People, faces, key objects (describe appearance, clothing, expressions for people)
+2. **Scene context**: Environment, setting, time of day, indoor/outdoor
+3. **Spatial layout**: Where objects/people are positioned relative to each other
+4. **Visual details**: Colors, textures, lighting, notable visual elements
+5. **Text/signage**: Any visible text, labels, or writing
+6. **Actions/activities**: What's happening in the scene
+{object_context}
+
+Write a detailed but concise description (2-4 sentences) that would help retrieve this image when searching for any of its contents. Be specific about people's appearances, facial features, and any identifying characteristics."""
+
+    try:
+        response = await client.post(
+            f"{settings.vlm_api_url}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.vlm_api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.vlm_model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": f"data:image/jpeg;base64,{base64.b64encode(jpeg_bytes).decode()}"
+                                }
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt
+                            }
+                        ]
+                    }
+                ],
+                "max_tokens": 500,
+                "temperature": 0.3,  # Lower temperature for more factual descriptions
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        result = response.json()
+        
+        description = result.get("choices", [{}])[0].get("message", {}).get("content", "")
+        logger.info("Generated VLM description", length=len(description))
+        return description
+    
+    except Exception as e:
+        logger.warning("VLM description generation failed", error=str(e))
+        return None
+
+
 @app.post("/ingest", response_model=IngestResponse)
 async def ingest_image(request: IngestRequest):
     """
@@ -322,7 +424,8 @@ async def ingest_image(request: IngestRequest):
             memory_repo = MemoryRepository(session)
             embed_repo = EmbeddingRepository(session)
             
-            # Create memory
+            # Create memory with the SAME ID as used for MinIO storage
+            # This ensures the image endpoint can find the images
             memory = await memory_repo.create(
                 user_id="default",  # TODO: from auth
                 tenant_id="default",
@@ -335,6 +438,7 @@ async def ingest_image(request: IngestRequest):
                     "format": "webp",
                     **(request.metadata or {}),
                 },
+                id=UUID(memory_id),  # Use the same ID as MinIO storage path
             )
             memory.resolution_levels = resolution_levels
             
@@ -363,11 +467,40 @@ async def ingest_image(request: IngestRequest):
                         attributes=obj.get("attributes"),
                     )
         
+        # Extract detected object labels for context
+        detected_objects = [obj["label"] for obj in embed_result.get("objects", [])]
+        
+        # Generate VLM description (enterprise feature)
+        vlm_description = None
+        if request.generate_description and settings.generate_descriptions:
+            vlm_description = await generate_vlm_description(image_bytes, detected_objects)
+            
+            # Update memory with VLM description as content
+            if vlm_description:
+                async with db.session() as session:
+                    memory_repo = MemoryRepository(session)
+                    # Combine user content with VLM description
+                    rich_content = vlm_description
+                    if request.content:
+                        rich_content = f"{request.content}\n\n---\n{vlm_description}"
+                    
+                    await memory_repo.update(
+                        UUID(memory_id),
+                        content=rich_content,
+                        metadata={
+                            **memory.metadata_,
+                            "vlm_description": vlm_description,
+                            "detected_objects": detected_objects,
+                            "vlm_model": settings.vlm_model,
+                        },
+                    )
+        
         # Generate scene graph (optional)
         scene_graph_generated = False
+        scene_graph_result = None
         if request.generate_scene_graph and settings.generate_scene_graph:
             try:
-                await call_scene_graph_service(image_bytes, memory_id)
+                scene_graph_result = await call_scene_graph_service(image_bytes, memory_id)
                 scene_graph_generated = True
                 
                 # Update memory
@@ -391,6 +524,9 @@ async def ingest_image(request: IngestRequest):
             scene_graph_generated=scene_graph_generated,
             object_count=len(embed_result.get("objects", [])),
             processing_time_ms=processing_time,
+            description=vlm_description,
+            detected_objects=detected_objects if detected_objects else None,
+            scene_graph=scene_graph_result,
         )
     
     except HTTPException:
@@ -417,6 +553,125 @@ async def ingest_file(
     )
     
     return await ingest_image(request)
+
+
+# ============= Image Proxy Endpoints =============
+
+@app.get("/image/{memory_id}")
+async def get_image(memory_id: str, size: str = "full"):
+    """
+    Proxy endpoint to serve images from MinIO.
+    
+    Args:
+        memory_id: The memory ID
+        size: Image size - 'full', '768', '384', or '128'
+    
+    Returns:
+        Image bytes with appropriate content-type
+    """
+    from starlette.responses import StreamingResponse
+    
+    minio = get_minio()
+    
+    # Determine object name based on size
+    if size == "full":
+        object_name = f"memories/{memory_id}/full.webp"
+    else:
+        object_name = f"memories/{memory_id}/thumb_{size}.webp"
+    
+    try:
+        response = minio.get_object(settings.minio_bucket, object_name)
+        return StreamingResponse(
+            response,
+            media_type="image/webp",
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+                "Content-Disposition": f"inline; filename={memory_id}_{size}.webp"
+            }
+        )
+    except Exception as e:
+        logger.warning("Image not found", memory_id=memory_id, size=size, error=str(e))
+        raise HTTPException(status_code=404, detail="Image not found")
+
+
+@app.get("/image/{memory_id}/base64")
+async def get_image_base64(memory_id: str, size: str = "384", format: str = "jpeg"):
+    """
+    Get image as base64 for VLM analysis.
+    
+    This endpoint is used by the frontend to fetch images
+    for passing to VLM during chat queries.
+    
+    IMPORTANT: Fireworks.ai VLMs only support: png, jpg, jpeg, gif, bmp, tiff, ppm
+    WebP is NOT supported. By default, we convert to JPEG for VLM compatibility.
+    
+    Args:
+        memory_id: The memory ID
+        size: Image size - 'full', '768', '384', '128' or named: 'large', 'medium', 'small', 'thumb'
+        format: Output format - 'jpeg' (default, VLM-compatible), 'png', or 'webp' (original)
+    
+    Returns:
+        JSON with base64-encoded image in requested format
+    """
+    minio = get_minio()
+    
+    # Map named sizes to numeric sizes
+    size_map = {
+        "large": "768",
+        "medium": "384",
+        "small": "128",
+        "thumb": "128",
+    }
+    actual_size = size_map.get(size.lower(), size)
+    
+    # Determine object name based on size
+    if actual_size == "full":
+        object_name = f"memories/{memory_id}/full.webp"
+    else:
+        object_name = f"memories/{memory_id}/thumb_{actual_size}.webp"
+    
+    try:
+        response = minio.get_object(settings.minio_bucket, object_name)
+        image_bytes = response.read()
+        response.close()
+        
+        # Convert format if needed (Fireworks VLM doesn't support WebP!)
+        if format.lower() in ("jpeg", "jpg", "png"):
+            # Load WebP and convert to VLM-compatible format
+            img = Image.open(BytesIO(image_bytes))
+            
+            # Convert to RGB if needed (for JPEG compatibility)
+            if format.lower() in ("jpeg", "jpg") and img.mode in ("RGBA", "P"):
+                img = img.convert("RGB")
+            
+            output_buffer = BytesIO()
+            output_format = "JPEG" if format.lower() in ("jpeg", "jpg") else "PNG"
+            img.save(output_buffer, format=output_format, quality=90)
+            output_bytes = output_buffer.getvalue()
+            
+            content_type = f"image/{format.lower()}"
+            if format.lower() == "jpg":
+                content_type = "image/jpeg"
+            
+            return {
+                "memory_id": memory_id,
+                "size": size,
+                "content_type": content_type,
+                "base64": base64.b64encode(output_bytes).decode(),
+                "data_uri": f"data:{content_type};base64,{base64.b64encode(output_bytes).decode()}"
+            }
+        else:
+            # Return original WebP
+            return {
+                "memory_id": memory_id,
+                "size": size,
+                "content_type": "image/webp",
+                "base64": base64.b64encode(image_bytes).decode(),
+                "data_uri": f"data:image/webp;base64,{base64.b64encode(image_bytes).decode()}"
+            }
+    except Exception as e:
+        logger.warning("Image not found", memory_id=memory_id, size=size, error=str(e))
+        raise HTTPException(status_code=404, detail="Image not found")
 
 
 @app.post("/ingest/batch")
@@ -476,6 +731,47 @@ async def get_memory(memory_id: str):
             "metadata": memory.metadata_,
             "created_at": memory.created_at.isoformat(),
             "access_count": memory.access_count,
+        }
+
+
+class UpdateMemoryRequest(BaseModel):
+    """Request to update memory content/metadata."""
+    content: Optional[str] = None
+    metadata: Optional[dict] = None
+
+
+@app.patch("/memory/{memory_id}")
+async def update_memory(memory_id: str, request: UpdateMemoryRequest):
+    """Update memory content and/or metadata."""
+    db = await get_database()
+    from backtrack_storage import MemoryRepository
+    
+    async with db.session() as session:
+        repo = MemoryRepository(session)
+        memory = await repo.get_by_id(UUID(memory_id))
+        
+        if not memory:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        
+        # Update fields
+        if request.content is not None:
+            memory.content = request.content
+        
+        if request.metadata is not None:
+            # Merge with existing metadata
+            existing_meta = memory.metadata_ or {}
+            existing_meta.update(request.metadata)
+            memory.metadata_ = existing_meta
+        
+        await session.commit()
+        
+        logger.info("Updated memory", memory_id=memory_id)
+        
+        return {
+            "memory_id": str(memory.id),
+            "content": memory.content,
+            "metadata": memory.metadata_,
+            "updated": True,
         }
 
 

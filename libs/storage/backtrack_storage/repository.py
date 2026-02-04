@@ -49,6 +49,7 @@ class MemoryRepository:
         visual_content_url: Optional[str] = None,
         metadata: Optional[dict] = None,
         created_by: Optional[str] = None,
+        id: Optional[UUID] = None,  # Allow specifying custom ID
     ) -> Memory:
         """Create a new memory."""
         memory = Memory(
@@ -59,6 +60,8 @@ class MemoryRepository:
             metadata_=metadata,
             created_by=created_by,
         )
+        if id is not None:
+            memory.id = id
         self.session.add(memory)
         await self.session.flush()
         return memory

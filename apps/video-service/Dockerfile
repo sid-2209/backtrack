@@ -13,10 +13,10 @@ RUN apt-get update && apt-get install -y \
 
 # Install uv
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.cargo/bin:$PATH"
+ENV PATH="/root/.local/bin:$PATH"
 
-# Copy dependency files
-COPY pyproject.toml ./
+# Copy dependency files (paths relative to build context which is project root)
+COPY apps/video-service/pyproject.toml apps/video-service/README.md ./
 COPY libs/storage ./libs/storage
 
 # Install dependencies
@@ -24,7 +24,8 @@ RUN uv pip install --system -e libs/storage
 RUN uv pip install --system -e .
 
 # Copy application
-COPY apps/video-service/ ./
+COPY apps/video-service/backtrack_video ./backtrack_video
+COPY apps/video-service/main.py ./
 
 # Create temp directory
 RUN mkdir -p /tmp/backtrack-video

@@ -551,6 +551,34 @@ async def get_memory(
         raise HTTPException(status_code=e.response.status_code, detail=str(e))
 
 
+class UpdateMemoryRequest(BaseModel):
+    """Request to update memory metadata."""
+    content: Optional[str] = None
+    metadata: Optional[dict] = None
+
+
+@app.patch("/v1/memories/{memory_id}")
+async def update_memory(
+    memory_id: str,
+    request: UpdateMemoryRequest,
+    api_key: str = Depends(verify_api_key),
+):
+    """Update memory content and metadata."""
+    client = await get_client()
+    
+    try:
+        resp = await client.patch(
+            f"{settings.ingestion_service_url}/memory/{memory_id}",
+            json=request.model_dump(exclude_none=True),
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Memory not found")
+        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+
+
 @app.delete("/v1/memories/{memory_id}")
 async def delete_memory(
     memory_id: str,
@@ -567,6 +595,76 @@ async def delete_memory(
         return resp.json()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============= Image Proxy API =============
+
+@app.get("/v1/memories/{memory_id}/image")
+async def get_memory_image(
+    memory_id: str,
+    size: str = "384",
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Get memory image as streaming response.
+    
+    Size options: 'full', '768', '384', '128'
+    """
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.ingestion_service_url}/image/{memory_id}",
+            params={"size": size},
+        )
+        resp.raise_for_status()
+        
+        from starlette.responses import StreamingResponse
+        return StreamingResponse(
+            iter([resp.content]),
+            media_type="image/webp",
+            headers={
+                "Cache-Control": "public, max-age=31536000",
+            }
+        )
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Image not found")
+        raise HTTPException(status_code=e.response.status_code, detail=str(e))
+
+
+@app.get("/v1/memories/{memory_id}/image/base64")
+async def get_memory_image_base64(
+    memory_id: str,
+    size: str = "384",
+    format: str = "jpeg",
+    api_key: str = Depends(verify_api_key),
+):
+    """
+    Get memory image as base64 for VLM analysis.
+    
+    This endpoint enables the frontend to fetch images
+    and pass them to VLM during chat queries.
+    
+    IMPORTANT: Fireworks.ai VLMs only support: png, jpg, jpeg, gif, bmp, tiff, ppm
+    WebP is NOT supported. By default, we return JPEG for VLM compatibility.
+    
+    Size options: 'full', '768', '384', '128'
+    Format options: 'jpeg' (default, VLM-compatible), 'png', 'webp' (original)
+    """
+    client = await get_client()
+    
+    try:
+        resp = await client.get(
+            f"{settings.ingestion_service_url}/image/{memory_id}/base64",
+            params={"size": size, "format": format},
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Image not found")
+        raise HTTPException(status_code=e.response.status_code, detail=str(e))
 
 
 # ============= Scene Graph API =============

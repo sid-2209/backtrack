@@ -12,16 +12,15 @@ from backtrack_vlm_embeddings.cache import EmbeddingCache
 from backtrack_vlm_embeddings.detection import ObjectDetector, TextRegionDetector, DetectedObject
 from backtrack_vlm_embeddings.grounding_dino import (
     GroundingDINOConfig,
-    GroundedObject,
+    GroundedDetection,
     GroundingDINODetector,
 )
 from backtrack_vlm_embeddings.ocr import (
     OCRConfig,
     TextRegion,
     OCRResult,
-    PaddleOCREngine,
-    EasyOCREngine,
-    UnifiedOCREngine,
+    OCREngine,
+    BacktrackOCR,
 )
 
 __all__ = [
@@ -46,16 +45,15 @@ __all__ = [
     
     # Grounding DINO
     "GroundingDINOConfig",
-    "GroundedObject",
+    "GroundedDetection",
     "GroundingDINODetector",
     
     # OCR
     "OCRConfig",
     "TextRegion",
     "OCRResult",
-    "PaddleOCREngine",
-    "EasyOCREngine",
-    "UnifiedOCREngine",
+    "OCREngine",
+    "BacktrackOCR",
     
     # Cache
     "EmbeddingCache",
