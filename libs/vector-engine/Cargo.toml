@@ -73,7 +73,7 @@ chrono = { version = "0.4", features = ["serde"] }
 pyo3 = { version = "0.20", features = ["extension-module"], optional = true }
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion = { version = "0.8", features = ["html_reports"] }
 tempfile = "3.9"
 rand = "0.8"
 approx = "0.5"
